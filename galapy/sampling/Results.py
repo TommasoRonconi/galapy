@@ -377,8 +377,30 @@ class Results () :
         # track of which quantities are stored so that ``dump``/``load`` and
         # ``add_property`` stay in sync. ``SED`` is always computed and stored.
         self._derived = []
+        # Optional plotting metadata of the derived quantities, filled by
+        # ``add_property``: ``{ name : { 'label' : str, 'log' : bool } }``,
+        # holding only the fields that were actually supplied.
+        self._derived_meta = {}
         self._compute_properties( self._select_properties( derived ),
                                   model = model, handler = handler )
+
+    def __setstate__ ( self, state ) :
+        """Restore a pickled instance, filling in the attributes that objects
+        pickled by older versions of galapy do not carry.
+        """
+        self.__dict__.update( state )
+        # Before v0.6.1 the nine default quantities were always stored and
+        # not tracked in ``_derived``.
+        if '_derived' not in state :
+            self._derived = [ k for k in self._default_properties
+                              if k in state ]
+        # Before v0.6.2 the likelihood was not recorded: only the built-in
+        # one could be used (same default as ``load``).
+        if 'loglikelihood_name' not in state :
+            self.loglikelihood_name = _default_loglikelihood_name
+        # Before v0.6.3 no plotting metadata was stored.
+        if '_derived_meta' not in state :
+            self._derived_meta = {}
 
     def _select_properties ( self, derived = None ) :
         """Build the ordered ``{name: callable}`` mapping of default quantities
@@ -517,13 +539,64 @@ class Results () :
                 self._derived += [ k ]
         return
 
-    def add_property ( self, func, name = None ) :
+    # Names that cannot be used for a derived quantity: the keys written by
+    # ``dump`` (a quantity is stored under its own name next to them).
+    _reserved_names = frozenset( {
+        'model', 'handler', 'data', 'noise', 'sampler_name', 'size', 'Ndof',
+        'logz', 'logzerr', 'loglikelihood_name', 'logl', 'samples',
+        'weights', 'wnot0', 'derived', 'derived_meta',
+    } )
+
+    def _check_property_name ( self, name ) :
+        """Raise if ``name`` cannot be used for a derived quantity."""
+        if not isinstance( name, str ) :
+            raise TypeError( 'Derived-quantity names should be strings, '
+                             f'got {type( name ).__name__}.' )
+        if len( name ) == 0 or '/' in name or '|' in name :
+            raise ValueError(
+                f'Invalid derived-quantity name "{name}": it should be a '
+                'non-empty string without "/" or "|" (they would break the '
+                'HDF5 layout and the list of stored quantities).'
+            )
+        # A name already used by a derived quantity can be recomputed; any
+        # other existing attribute or method of the instance cannot be
+        # overwritten.
+        if name in self._derived :
+            return
+        if name in self._reserved_names or hasattr( self, name ) :
+            raise ValueError(
+                f'Invalid derived-quantity name "{name}": it is already used '
+                'by the Results object itself.'
+            )
+
+    @staticmethod
+    def _check_label ( name, label ) :
+        """Validate a LaTeX label; returns it without a surrounding ``$...$``."""
+        if not isinstance( label, str ) :
+            raise TypeError( f'The label of "{name}" should be a string, got '
+                             f'{type( label ).__name__}.' )
+        if len( label ) > 1 and label.startswith( '$' ) and label.endswith( '$' ) :
+            label = label[1:-1]
+        if len( label.strip() ) == 0 :
+            raise ValueError( f'The label of "{name}" is empty.' )
+        return label
+
+    @staticmethod
+    def _check_log ( name, log ) :
+        """Validate a log-axis flag; returns it as a Python ``bool``."""
+        if not isinstance( log, ( bool, numpy.bool_ ) ) :
+            raise TypeError( f'The log flag of "{name}" should be a bool, got '
+                             f'{type( log ).__name__}.' )
+        return bool( log )
+
+    def add_property ( self, func, name = None, label = None, log = None ) :
         """Compute and store one or more additional derived quantities.
 
         The new quantities are evaluated over all the stored samples exactly
         like the default ones (``SED``, ``Mstar``, ...) and become available to
         all the statistics methods (``get_mean``, ``get_quantile``, ...). They
-        are also serialised by ``dump`` and restored by ``load``.
+        are also serialised by ``dump`` and restored by ``load``, together
+        with their ``label`` and ``log`` settings.
 
         Parameters
         ----------
@@ -536,38 +609,110 @@ class Results () :
         name : str, optional
             Name under which a single callable is stored. Ignored when ``func``
             is a dictionary. When ``None`` and ``func`` is a single callable an
-            automatic name ``custom{N}`` is assigned.
+            automatic name ``custom{N}`` is assigned. Names must be non-empty,
+            must not contain ``/`` or ``|``, and must not clash with an
+            attribute or method of the ``Results`` object (``weights``,
+            ``size``, ``get_mean``, ...). The name of a quantity already stored
+            can be reused, which recomputes it.
+        label : str or dict, optional
+            LaTeX label used by :func:`galapy.analysis.plot.corner_derived`,
+            given as the raw symbol without the surrounding ``$`` (e.g.
+            ``r'L_\mathrm{bol}'``; one surrounding pair of ``$`` is stripped if
+            present). A string for a single callable; a dictionary
+            ``{ name : label }`` (all or some of the names) when ``func`` is a
+            dictionary.
+        log : bool or dict, optional
+            Whether ``corner_derived`` draws the quantity on a log10 axis by
+            default. A bool for a single callable; a dictionary
+            ``{ name : bool }`` when ``func`` is a dictionary.
 
         Returns
         -------
         : list
             The names of the quantities that have been added.
 
+        Raises
+        ------
+        TypeError
+            If a name, label or log flag has the wrong type, or if ``label`` /
+            ``log`` is not a dictionary while ``func`` is one.
+        ValueError
+            If a name is not allowed (see ``name``) or a label is empty.
+        KeyError
+            If ``label`` / ``log`` contain names that are not in ``func``.
+        AttributeError
+            If one of the functions is not callable.
+
+        Notes
+        -----
+        ``label`` and ``log`` only change the defaults of ``corner_derived``;
+        its ``labels`` and ``log_scale`` arguments still take precedence. When
+        a stored quantity is added again, the fields not supplied keep their
+        previous value. The lightweight HDF5 output (``lightweight=True`` in
+        ``galapy-fit``) stores no derived quantities at all, so neither custom
+        quantities nor their labels survive it.
+
         Examples
         --------
         >>> res.add_property( lambda model : model.sfh.Mstar( model.age ),
         ...                   name = 'Mstar_check' )
         ['Mstar_check']
-        >>> res.add_property( { 'Lbol' : lambda model : model.get_SED().sum() } )
+        >>> res.add_property( { 'Lbol' : lambda model : model.get_SED().sum() },
+        ...                   label = { 'Lbol' : r'L_\mathrm{bol}' },
+        ...                   log = { 'Lbol' : True } )
         ['Lbol']
         """
         if not isinstance( func, MM ) :
+            if isinstance( label, MM ) or isinstance( log, MM ) :
+                raise TypeError(
+                    'With a single callable, ``label`` should be a string and '
+                    '``log`` a bool, not dictionaries.'
+                )
             if name is not None :
                 if not isinstance( name, str ) :
                     raise TypeError( 'Argument ``name`` should be a string.' )
-                func = { name : func }
             else :
                 icust = 0
                 while hasattr( self, f'custom{icust:d}' ) :
                     icust += 1
-                func = { f'custom{icust:d}' : func }
+                name = f'custom{icust:d}'
+            func  = { name : func }
+            label = { name : label } if label is not None else None
+            log   = { name : log }   if log   is not None else None
+        else :
+            for arg, val in ( ( 'label', label ), ( 'log', log ) ) :
+                if val is not None and not isinstance( val, MM ) :
+                    raise TypeError(
+                        f'When ``func`` is a dictionary, ``{arg}`` should be a '
+                        f'dictionary {{name : {arg}}} as well.'
+                    )
+
+        # Validate everything before the (expensive) computation.
         for k, f in func.items() :
+            self._check_property_name( k )
             if not hasattr( f, '__call__' ) :
                 raise AttributeError(
                     'Argument ``func`` should be a callable or a dictionary of '
                     f'{{name:callable}}; "{k}" is not callable.'
                 )
+        meta = { k : {} for k in func }
+        for arg, val, check in ( ( 'label', label, self._check_label ),
+                                 ( 'log',   log,   self._check_log ) ) :
+            if val is None :
+                continue
+            unknown = [ k for k in val if k not in func ]
+            if len( unknown ) > 0 :
+                raise KeyError(
+                    f'``{arg}`` refers to {unknown}, which are not among the '
+                    f'quantities being added ({list( func )}).'
+                )
+            for k, v in val.items() :
+                meta[k][arg] = check( k, v )
+
         self._compute_properties( func )
+        for k, m in meta.items() :
+            if len( m ) > 0 :
+                self._derived_meta.setdefault( k, {} ).update( m )
         return list( func.keys() )
 
     def dump ( self ) :
@@ -591,6 +736,11 @@ class Results () :
             # Names of the stored derived quantities (pipe-joined, mirroring
             # the convention used in galapy.Handlers.ModelParameters.dump)
             derived = '|'.join( self._derived ),
+            # Plotting metadata set through ``add_property`` (copied, so that
+            # the dumped dictionary does not alias this object's state)
+            derived_meta = { k : dict( v )
+                             for k, v in self._derived_meta.items()
+                             if k in self._derived },
         )
         # Derived quantities (defaults plus any added via ``add_property``)
         for k in self._derived :
@@ -641,6 +791,23 @@ class Results () :
         ret._derived = list( derived )
         for k in derived :
             setattr( ret, k, dictionary[k] )
+
+        # Plotting metadata (absent from files written before v0.6.3). Only
+        # well-typed fields are kept: e.g. the HDF5 reader turns the string
+        # 'none' into ``None``, and such a label is dropped here.
+        ret._derived_meta = {}
+        for k, m in ( dictionary.get( 'derived_meta', None ) or {} ).items() :
+            if k not in ret._derived or not isinstance( m, MM ) :
+                continue
+            clean = {}
+            lab = m.get( 'label', None )
+            if isinstance( lab, str ) and len( lab.strip() ) > 0 :
+                clean['label'] = lab
+            lg = m.get( 'log', None )
+            if isinstance( lg, ( bool, numpy.bool_ ) ) :
+                clean['log'] = bool( lg )
+            if len( clean ) > 0 :
+                ret._derived_meta[k] = clean
 
         # Compute parameters' dictionaries
         handler = ret.get_handler()

@@ -18,7 +18,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `Results.add_property` takes two new optional arguments, `label` (the
+  LaTeX symbol, without `$`) and `log` (whether to draw the quantity on a
+  log10 axis): a string and a bool for a single function, or dictionaries
+  keyed by name when adding several. They are stored on the `Results` object,
+  saved and reloaded with it (`dump`/`load`, HDF5 and pickle), and used by
+  `corner_derived` as the defaults for the custom quantities, so their
+  `labels`/`log_scale` no longer have to be repeated at every call. The
+  `labels` and `log_scale` arguments of `corner_derived` still take
+  precedence. The lightweight HDF5 output stores no derived quantities, so
+  neither the custom ones nor their settings survive it.
+
+### Changed
+- `Results.add_property` now rejects names that would break the object or
+  its files: names used by the `Results` object itself (e.g. `weights`,
+  `size`, `get_mean`) or by its `dump` dictionary (e.g. `derived`), empty
+  names, and names containing `/` (which HDF5 turns into nested groups) or
+  `|` (the separator of the stored-quantities list). Before, such names
+  silently overwrote an attribute or produced a file that could not be
+  reloaded. Names of quantities already stored can still be reused, to
+  recompute them. All arguments are now checked before the per-sample
+  computation starts.
+
 ### Fixed
+- `Results` objects pickled by older versions failed in `dump`, and those
+  pickled by v0.6.0 also in `corner_derived`, because they lack attributes
+  added later: the list of stored quantities (v0.6.1) and the likelihood
+  marker (v0.6.2). Unpickling now fills them in with the values `load`
+  already uses for old HDF5 files (the nine default quantities, which v0.6.0
+  always stored, and the built-in likelihood), plus empty plotting metadata.
 - `model_comparison.jeffreys_scale` reported a NaN log Bayes factor as
   "Decisive evidence in favour of model 2", because NaN fails every threshold
   comparison and fell into the top category. It now raises `ValueError`.
@@ -30,6 +59,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `exp(logz1 - logz2)` the log Bayes factor.
 
 ### Internal
+- Tests: `tests/Test_Results.py` covers the `label`/`log` arguments of
+  `add_property` (validation, name checks, round-trips in memory, through
+  HDF5 and pickle, objects pickled by older versions) and their use in
+  `corner_derived`, on a new fixture whose samples scatter, since getdist
+  drops parameters without scatter.
 - Tests: new `tests/Test_ModelComparison.py` covers `jeffreys_scale` (every
   band at its boundaries, the sign, ±inf and NaN, which had no tests before)
   and the non-finite inputs of `bayes_factor`.

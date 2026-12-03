@@ -825,10 +825,11 @@ def corner_derived ( res, which_keys = None, log_scale = None,
     Mirrors ``corner_res`` but operates on the derived quantities stored in the
     ``Results`` instance (``Mstar``, ``Mdust``, ``Mgas``, ``Zstar``, ``Zgas``,
     ``SFR``, ``TMC``, ``TDD``) rather than the free sampling parameters.
-    Scalar quantities added via ``Results.add_property`` are eligible too and
-    are drawn with default cosmetics (linear axis, the quantity's name as
-    label) unless they are listed in ``log_scale`` / ``labels``.  Samples for
-    which any selected quantity is non-finite are silently excluded.
+    Scalar quantities added via ``Results.add_property`` are eligible too,
+    drawn with the ``label`` / ``log`` settings given there or, without them,
+    with default cosmetics (linear axis, the quantity's name as label); the
+    ``labels`` / ``log_scale`` arguments override both.  Samples for which any
+    selected quantity is non-finite are silently excluded.
 
     Parameters
     ----------
@@ -840,9 +841,11 @@ def corner_derived ( res, which_keys = None, log_scale = None,
         any added via ``add_property``.  Array-valued quantities (e.g. the SED)
         are not eligible for a triangle plot and are always excluded.
     log_scale : sequence of str, optional
-        Keys to plot on a log10 axis.  Defaults to the per-quantity setting in
-        ``_derived_quantity_meta`` for the built-ins (masses and SFR are log by
-        default); custom quantities default to a linear axis.
+        Keys to plot on a log10 axis; when given, every other key is drawn on a
+        linear axis.  By default each quantity uses the ``log`` setting stored
+        with ``Results.add_property``, then the built-in setting in
+        ``_derived_quantity_meta`` (masses and SFR are log), and otherwise a
+        linear axis.
     labels : dict, optional
         Mapping ``{ key : latex_label }`` overriding the axis label of the
         listed keys.  Give the raw LaTeX symbol without the surrounding ``$``
@@ -851,7 +854,10 @@ def corner_derived ( res, which_keys = None, log_scale = None,
         proper symbol instead of its escaped name; it also overrides the
         built-in label of any default quantity.  The ``log10`` wrapping (when
         the key is log-scaled) is still applied on top.  Purely cosmetic and
-        per-call — nothing is persisted on the ``Results`` object.
+        per-call: nothing is persisted on the ``Results`` object.  Labels meant
+        to stay with the results are better given to
+        ``Results.add_property( ..., label = ... )``, which are used here for
+        the keys not listed in ``labels``.
     getdist_settings : dict, optional
     param_limits : str, sequence or dict, optional
         'auto' (default), a list of (lo, hi) pairs, or a dict keyed by quantity name.
@@ -882,10 +888,8 @@ def corner_derived ( res, which_keys = None, log_scale = None,
     # select keys present in the Results instance. The quantities that can
     # appear in a triangle plot are the *scalar-per-sample* derived quantities
     # tracked in ``res._derived`` (one value per posterior sample). This
-    # includes user-defined quantities added via ``add_property``, which carry
-    # no entry in ``_derived_quantity_meta`` but are plotted with sensible
-    # default cosmetics (see below). Array-valued quantities — the SED, or any
-    # array-valued custom quantity — are excluded.
+    # includes user-defined quantities added via ``add_property``. Array-valued
+    # quantities (the SED, or any array-valued custom quantity) are excluded.
     available = [ k for k in res._derived
                   if hasattr( res, k ) and numpy.ndim( getattr( res, k ) ) == 1 ]
     if which_keys is None :
@@ -897,12 +901,22 @@ def corner_derived ( res, which_keys = None, log_scale = None,
                 'None of the requested keys are available in this Results instance.'
             )
 
-    # log-scale flags. Built-in quantities have a default in
-    # ``_derived_quantity_meta``; custom quantities default to linear unless the
-    # caller lists them explicitly in ``log_scale``.
+    # Cosmetics are resolved per key and per field (label and log
+    # separately): the call's arguments first, then the metadata stored on the
+    # Results by ``add_property``, then the built-in ``_derived_quantity_meta``,
+    # then a fallback (linear axis, the key's own name).
+    stored_meta = getattr( res, '_derived_meta', {} )
+
+    def _meta ( k, field ) :
+        for source in ( stored_meta, _derived_quantity_meta ) :
+            if field in source.get( k, {} ) :
+                return source[k][field]
+        return None
+
+    # log-scale flags. An explicit ``log_scale`` is exhaustive: the keys not
+    # listed in it are linear.
     if log_scale is None :
-        use_log = { k : _derived_quantity_meta.get( k, {} ).get( 'log', False )
-                    for k in which_keys }
+        use_log = { k : bool( _meta( k, 'log' ) ) for k in which_keys }
     else :
         use_log = { k : ( k in log_scale ) for k in which_keys }
 
@@ -928,19 +942,17 @@ def corner_derived ( res, which_keys = None, log_scale = None,
         for k in which_keys
     ] )
 
-    # axis labels. Resolution order per key: an explicit override in the
-    # ``labels`` argument wins; otherwise built-in quantities use their LaTeX
-    # label from ``_derived_quantity_meta``; otherwise the key falls back to its
-    # own name, rendered upright with underscores escaped so they are not parsed
-    # as subscripts. The ``log10`` wrapping is applied on top when log-scaled.
+    # axis labels, resolved as above. The fallback renders the key's own name
+    # upright, with underscores escaped so they are not parsed as subscripts.
+    # The ``log10`` wrapping is applied on top when log-scaled.
     axis_labels = []
     for k in which_keys :
         if labels is not None and k in labels :
             lab = labels[k]
         else :
-            meta = _derived_quantity_meta.get( k, None )
-            lab = ( meta['label'] if meta is not None
-                    else r'\mathrm{' + k.replace( '_', r'\_' ) + '}' )
+            lab = _meta( k, 'label' )
+            if lab is None :
+                lab = r'\mathrm{' + k.replace( '_', r'\_' ) + '}'
         if use_log[k] :
             lab = r'\log_{10}\!\left(' + lab + r'\right)'
         axis_labels.append( lab )
