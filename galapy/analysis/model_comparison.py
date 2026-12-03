@@ -135,7 +135,7 @@ def _unpack_evidence ( arg ) :
     return arg, None
 
 def bayes_factor ( logz1, logz2 ) :
-    """ Log Bayes factor B_12 = exp(logz1 - logz2).
+    """ Log Bayes factor ln(B_12) = logz1 - logz2.
 
     A positive value favours model 1; a negative value favours model 2.
 
@@ -158,6 +158,16 @@ def bayes_factor ( logz1, logz2 ) :
         If either evidence is ``None``, i.e. the run does not provide an
         evidence estimate (emcee, being a pure MCMC sampler, computes none:
         Bayes factors require nested-sampling runs, dynesty or nautilus).
+        Also if either evidence is NaN, or if both are infinite with the same
+        sign, since the difference is then undefined.
+
+    Warns
+    -----
+    UserWarning
+        If exactly one of the evidences is infinite, or they are infinite
+        with opposite signs: the returned value is then infinite, which
+        usually means that one of the runs failed rather than that the data
+        favour a model infinitely.
 
     Notes
     -----
@@ -176,6 +186,24 @@ def bayes_factor ( logz1, logz2 ) :
             '(logz is None). Only nested-sampling runs (dynesty, nautilus) '
             'compute the Bayesian evidence; emcee runs cannot be compared '
             'through a Bayes factor.'
+        )
+
+    if numpy.isnan( z1 ) or numpy.isnan( z2 ) :
+        raise ValueError(
+            f'One of the two log-evidences is NaN (logz1 = {z1}, '
+            f'logz2 = {z2}): the corresponding run did not produce a valid '
+            'evidence estimate.'
+        )
+    if numpy.isinf( z1 ) or numpy.isinf( z2 ) :
+        if z1 == z2 :
+            raise ValueError(
+                f'Both log-evidences are {z1}: their difference is '
+                'undefined.'
+            )
+        warnings.warn(
+            f'Infinite log-evidence (logz1 = {z1}, logz2 = {z2}): the log '
+            'Bayes factor is infinite. This usually means that one of the '
+            'runs failed; check both before interpreting the result.'
         )
 
     if name1 is not None and name2 is not None :
@@ -209,7 +237,17 @@ def jeffreys_scale ( log_bf ) :
     str
         Qualitative strength of evidence in favour of the model with the
         higher evidence (positive log_bf → model 1; negative → model 2).
+
+    Raises
+    ------
+    ValueError
+        If ``log_bf`` is NaN, which would otherwise fall through every
+        threshold and be reported as the strongest category.
     """
+    if numpy.isnan( log_bf ) :
+        raise ValueError(
+            'log_bf is NaN: no valid Bayes factor to classify.'
+        )
     abf = abs( log_bf )
     if abf < 1.0 :
         label = 'Inconclusive'
