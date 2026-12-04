@@ -18,6 +18,18 @@ jobs:
       matrix:
         os: [ ubuntu-latest, macos-latest ]
         python-version: ["3.8", "3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
+        # setup-python has no pre-built Python 3.8/3.9 for ubuntu-latest
+        # (Ubuntu 26.04): test those two on Ubuntu 24.04, which has them.
+        exclude:
+          - os: ubuntu-latest
+            python-version: "3.8"
+          - os: ubuntu-latest
+            python-version: "3.9"
+        include:
+          - os: ubuntu-24.04
+            python-version: "3.8"
+          - os: ubuntu-24.04
+            python-version: "3.9"
 
     steps:
     - uses: actions/checkout@v7

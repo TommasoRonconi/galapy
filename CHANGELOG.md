@@ -233,6 +233,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that the interpreters the wheels are built for are also the ones the tests
   run on. Windows is no longer listed as a commented-out option: WSL is the
   supported route on that platform, and it is covered by the manylinux wheels.
+  On Linux, Python 3.8 and 3.9 are tested on `ubuntu-24.04`: `ubuntu-latest`
+  (Ubuntu 26.04) has no pre-built 3.8/3.9 for `actions/setup-python`.
 - CI: cibuildwheel stays pinned to v3.4.1, the last series that builds
   `cp38` wheels. This also keeps CPython 3.15 out: support for it starts with
   cibuildwheel 4.x, and `h5py`, a runtime dependency, has no `cp315` wheels
