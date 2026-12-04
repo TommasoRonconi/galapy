@@ -8,7 +8,9 @@ Gaussian log-likelihood, :func:`galapy.sampling.Run.loglikelihood`. For most
 photometric fits this is the right choice: it assumes the flux measurements are
 independent and normally distributed around the model, with the quoted
 1-:math:`\sigma` errors, and it treats non-detections according to the
-``method_uplims`` hyperparameter.
+``method_uplims`` hyperparameter. It is normalised: it returns the logarithm
+of a probability density of the data, including the
+:math:`-\frac{1}{2}\ln(2\pi\sigma^2)` terms.
 
 There are cases in which it is not what you want, for instance
 
@@ -177,7 +179,9 @@ objects, each with its own ``aux_data``:
            with numpy.errstate( all = 'ignore' ) :
                logM = numpy.log10( state.model.sfh.Mstar( state.model.age ) )
                chi  = ( logM - logmstar_obs ) / logmstar_err
-               llike += -0.5 * chi * chi
+               # normalised Gaussian density, like the photometric terms
+               llike += -0.5 * ( chi * chi +
+                                 numpy.log( 2 * numpy.pi * logmstar_err**2 ) )
 
        # 3. never return a non-finite value other than -inf
        return llike if numpy.isfinite( llike ) else -numpy.inf

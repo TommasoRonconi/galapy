@@ -846,7 +846,7 @@ class Results () :
             error = _obs.errors
             if hasattr(self, '_noise') and self._noise is not None :
                 _noi = self.get_noise()
-                _noi.set_parameters( **nested['noise'] )
+                _noi.set_parameters( **nested.get( 'noise', {} ) )
                 error = _noi.apply( error, model )
             return ( data - model ) / error
         return data - model

@@ -19,10 +19,11 @@ from galapy.PhotometricSystem import PMS
 from galapy.Galaxy import PhotoGXY
 from galapy.Noise import CalibrationError
 from galapy.Handlers import ModelParameters
-from galapy.sampling.Statistics import gaussian_loglikelihood
+from galapy.sampling.Statistics import gaussian_loglikelihood, f_uplims
 from galapy.sampling.Sampler import Sampler
 from galapy.sampling.Observation import ( Observation, check_aux_key,
-                                           canonical_aux_value )
+                                           canonical_aux_value,
+                                           canonical_uplims )
 from galapy.sampling.Results import generate_output_base, dump_results
 
 _default_sampling_kw = {
@@ -158,7 +159,15 @@ def initialize ( bands, fluxes, errors, uplims, filter_args, params,
 ################################################################################
 
 def loglikelihood ( par, state, **kwargs ) :
-    """The built-in Gaussian log-likelihood of galapy.
+    r"""The built-in Gaussian log-likelihood of galapy.
+
+    It computes the model fluxes for ``par`` and returns the normalised
+    log-likelihood of the observed fluxes given them, as computed by
+    :func:`galapy.sampling.Statistics.gaussian_loglikelihood` (detections,
+    and upper limits treated according to ``method_uplims``). With a noise
+    model, the errors are first replaced by those of the noise model, e.g.
+    :math:`\sqrt{\sigma^2 + f_\mathrm{cal}^2 m^2}` for
+    ``'calibration_error'``.
 
     This is also the reference implementation for user-provided likelihoods
     (see the ``loglikelihood`` hyper-parameter of the parameter file): any
@@ -195,23 +204,19 @@ def loglikelihood ( par, state, **kwargs ) :
         except RuntimeError :
             return -numpy.inf
 
+        # With a noise model the errors depend on the parameters; its free
+        # parameters are under 'noise' (absent when they are all fixed: the
+        # fixed values are already set in state.noise).
+        errors = state.data.errors
         if state.noise is not None :
-            state.noise.set_parameters( **nested['noise'] )
-            errors      = state.noise.apply( state.data.errors, flux_model )
-            noise_llike = numpy.log( 2 * numpy.pi * errors**2 ).sum()
-            if not numpy.isfinite( noise_llike ) :
-                return -numpy.inf
-            llike = ( gaussian_loglikelihood( data   = state.data.fluxes,
-                                              error  = errors,
-                                              model  = flux_model,
-                                              uplims = state.data.uplims,
-                                              **kwargs ) - 0.5 * noise_llike )
-        else :
-            llike = gaussian_loglikelihood( data   = state.data.fluxes,
-                                            error  = state.data.errors,
-                                            model  = flux_model,
-                                            uplims = state.data.uplims,
-                                            **kwargs )
+            state.noise.set_parameters( **nested.get( 'noise', {} ) )
+            errors = state.noise.apply( state.data.errors, flux_model )
+
+        llike = gaussian_loglikelihood( data   = state.data.fluxes,
+                                        error  = errors,
+                                        model  = flux_model,
+                                        uplims = state.data.uplims,
+                                        **kwargs )
 
     return llike if numpy.isfinite( llike ) else -numpy.inf
 
@@ -777,6 +782,17 @@ def _expand_hyperpar ( hyperpar ) :
             f'fluxes must be a 1-D or 2-D array-like, got shape {raw_fluxes.shape}.'
         )
 
+    # Upper-limit flags must be booleans (or 0/1: an integer array used as a
+    # mask would act as a list of indices), and method_uplims one of the
+    # valid methods. Both are checked here so that they are reported before
+    # any job is built.
+    uplims_2d = canonical_uplims( uplims_2d )
+    if not isinstance( hyperpar.method_uplims, str ) or hyperpar.method_uplims not in f_uplims :
+        raise ValueError(
+            f'method_uplims = {hyperpar.method_uplims!r} is not valid, valid '
+            f'methods are {list( f_uplims.keys() )}.'
+        )
+
     # ------------------------------------------------------------------ #
     # Step 2 — detect K                                                  #
     # ------------------------------------------------------------------ #
@@ -1249,11 +1265,12 @@ filters_custom = None
 
 # Method for treatment of the upper limits, when present.
 # Available methods are:
-# - 'simple' : a heaviside function which is 0. when the model's flux is
-#              smaller than the upper-limit and +infty otherwise
-# - 'chi2' : the distance between model and data is expressed as a normal chi-squared
-# - 'S12' : modified version of the chi-squared integrating a gaussian, with mean = data-flux
-#           and std = data-error, up to the value of the model's flux (Sawicki, 2012)
+# - 'simple' : a hard cut: models with a flux above the limit are rejected
+#              (zero likelihood), the others are not penalised; the error
+#              of the limit is not used
+# - 'chi2' : the limit is treated as a detection (Gaussian term)
+# - 'S12' : the probability that a measurement with the given error, centred
+#           on the model's flux, falls below the limit (Sawicki, 2012)
 method_uplims = 'chi2'
 
 # Auxiliary data of the object, beyond photometry (advanced, optional).
@@ -1301,7 +1318,8 @@ filters = list(bands)
 filters_custom = None
 
 # Method for treatment of upper limits.
-# Available methods: 'simple', 'chi2', 'S12'
+# Available methods: 'simple', 'chi2', 'S12' (described in the single-source
+# template, galapy-genparams without --catalogue).
 method_uplims = 'chi2'
 
 # Auxiliary data of the sources, beyond photometry (advanced, optional).
@@ -1430,7 +1448,7 @@ do_AGN = False
 # If None, it will consider the whole wavelength grid (safest choice)
 lstep = None
 
-# Eventual noise model to add. The default is ``None``, i.e. no noise will be added.
+# Eventual noise model to add (``None`` = no noise model).
 # Valid choices for the noise are:
 # - 'calibration_error' : accounts for eventual systematics in the calibration of
 #                         the errors in the observations.

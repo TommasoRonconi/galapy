@@ -126,17 +126,26 @@ The last hyperparameter to set in this block defines how to treat eventual upper
    method_uplims = 'chi2'
 
 If all the measurements can be treated as detections, this parameter will be ignored.
-Otherwise the user can choose between 3 possible behaviours, which will translate in an additional term to the gaussian likelihood used to sample the parameter space.
+The log-likelihood is the sum of a normalised Gaussian term for each detection :math:`i`,
+
+.. math::
+
+   \ln\mathcal{N}\left[\overline{S}_i\,|\,\overline{S}_i(\theta),\sigma_i\right] =
+   -\frac{1}{2}\left[\frac{\overline{S}_i - \overline{S}_i(\theta)}{\sigma_i}\right]^2
+   -\frac{1}{2}\ln\left(2\pi\sigma_i^2\right)~,
+
+and of a term :math:`\ell_j` for each upper limit :math:`j`, which depends on the method chosen.
 The three possible methods are:
 
-1. ``'chi2'`` (default): non-detections are treated exactly as detections with a large error;
+1. ``'chi2'`` (default): non-detections are treated exactly as detections, with the error given for them:
+   :math:`\ell_j = \ln\mathcal{N}\left[\overline{S}_j\,|\,\overline{S}_j(\theta),\sigma_j\right]`;
 
-2. ``'simple'``: a simple step-wise function setting the log-likelihood to :math:`-\infty` (i.e., zero probability) when the model predicts a flux larger than observed and
-   to zero (i.e., probability equal to one) when the predicted flux is lower than the limit:
+2. ``'simple'``: a step function setting the log-likelihood to :math:`-\infty` (i.e., zero probability) when the model predicts a flux larger than the limit and
+   to zero (i.e., probability equal to one) otherwise; the errors given for the limits are not used:
 
    .. math::
 
-      f\left[\overline{S}_j, \overline{S}_j(\theta),\sigma_j\right] = \left\{
+      \ell_j = \left\{
       \begin{aligned}
       &\ \text{-}\infty & \overline{S}_j(\theta) > \overline{S}_j\\
       &\\
@@ -144,17 +153,35 @@ The three possible methods are:
       \end{aligned}
       \right.
 
-3. ``'S12'``: Sawicki (2012) proposes a modification of the :math:`\chi^2` that consists of the integral of the probability of some observation up to the given proposed model.
-   If the errors on data are Gaussian, this integral provides the following analytical expression for the corresponding log-likelihood:
+3. ``'S12'``: following Sawicki (2012), the probability that a measurement with Gaussian error :math:`\sigma_j`, centred on the model flux, falls below the limit:
 
    .. math::
 
-      f\left[\overline{S}_j, \overline{S}_j(\theta),\sigma_j\right] =
-      -2 \ln \left\{\sqrt{\frac{\pi}{2}} \sigma_j \left[1 + \text{erf}\left(\frac{\overline{S}_j - \overline{S}_j(\theta)}{\sqrt{2}\sigma_j}\right)\right]\right\}~.
+      \ell_j = \ln\int_{-\infty}^{\overline{S}_j} \mathcal{N}\left[S\,|\,\overline{S}_j(\theta),\sigma_j\right]\,\text{d}S
+      = \ln\Phi\left[\frac{\overline{S}_j - \overline{S}_j(\theta)}{\sigma_j}\right]
+      = \ln\left\{\frac{1}{2}\left[1 + \text{erf}\left(\frac{\overline{S}_j - \overline{S}_j(\theta)}{\sqrt{2}\sigma_j}\right)\right]\right\}~,
 
-   Even though it can be argued that using the expression above is the most formally correct way of accounting for upper limits when errors are Gaussian,
-   the combination of logarithm and error function is particularly risky in computational terms.
-   Specifically, it tends to hit the numerical limit of floating point numbers representation accuracy really fast, leading to undefined behaviour.
+   where :math:`\Phi` is the cumulative distribution function of the standard normal distribution.
+   GalaPy computes :math:`\ln\Phi` with ``scipy.special.log_ndtr``, which stays accurate far in the tail,
+   where the logarithm of the expression with the error function loses precision and eventually returns :math:`-\infty`.
+
+All the terms are normalised, so the likelihood is a probability density of the data and its evidence can be compared
+with that of another run on the same data, in the same units, as long as the upper limits enter in the same way:
+with ``'chi2'`` as densities (units of 1/flux), with ``'simple'`` and ``'S12'`` as probabilities.
+Evidences obtained with ``'chi2'`` are therefore not comparable with those obtained with the other two methods,
+while ``'simple'`` and ``'S12'`` can be compared with each other.
+
+.. versionchanged:: 0.6.3
+
+   The terms :math:`-\frac{1}{2}\ln(2\pi\sigma^2)` are always included, for the detections and,
+   with ``'chi2'``, for the upper limits.
+   Up to v0.6.2 they were included only with a noise model (``noise_model``, below), and then for all the bands,
+   also for the upper limits with ``'simple'``, whose errors this method does not use.
+   Without a noise model, posteriors are unchanged, but log-likelihood values and log-evidences
+   differ from those of v0.6.2 and earlier by a constant: do not compare evidences of runs made with v0.6.2 or earlier
+   with those of later runs.
+   With a noise model nothing changes, except with ``'simple'`` and upper limits, where the extra terms
+   depended on the parameters and biased the posterior.
 
 Finally, the optional ``aux_data`` hyperparameter (default ``= None``) carries data of the object
 beyond photometry, for a custom likelihood to use (see ``loglikelihood`` in :ref:`sampling_and_output`):
@@ -284,18 +311,21 @@ Nonetheless, the user should set these values according to the needs of the exam
       speed up the computation. The wavelength grid is defined by the SSP library chosen, sub-sampling it means to have a lower resolution on all the quantities derived from the fit.
       In particular, it will directly result in an under-estimation of the energy balanced between attenuated and re-radiated flux. The safest choice is to avoid any sub-sampling.
 
-8. ``noise_model`` (default ``= None``), choose a model for treatment of noise. Currently available models are:
+8. ``noise_model`` (default ``= 'calibration_error'`` in the generated parameter file), choose a model for treatment of noise. Currently available models are:
 
-   * ``'calibration_error'``: adds a systematic unknown source of error to the measurement depending on a single additional **nuissance** parameter ``f_sys``, modifying the measured uncertainties as
-     :math:`\tilde{\sigma}_i^2(\theta, f_\text{sys}) = \sigma_i^2 + f_\text{sys}^2 \bar{S}_i^2(\theta)`, consistently, the log-likelihood takes on the form
+   * ``'calibration_error'``: adds a systematic unknown source of error to the measurement depending on a single additional **nuisance** parameter ``f_cal``, modifying the measured uncertainties as
+     :math:`\tilde{\sigma}_i^2(\theta, f_\text{cal}) = \sigma_i^2 + f_\text{cal}^2 \bar{S}_i^2(\theta)`.
+     These errors replace :math:`\sigma_i` in every term of the log-likelihood (see ``method_uplims`` in :ref:`import_obs_data`); for the detections it takes on the form
 
      .. math::
 
-	\ln\mathcal{L}(\bar{S}| \theta, f_\text{sys} ) \equiv - \dfrac{1}{2}\sum_i\biggl\{\dfrac{[\bar{S}_i - \bar{S}_i(\theta)]^2}{\tilde{\sigma}_i^2(\theta, f_\text{sys})} + \ln\bigl[2\pi \tilde{\sigma}_i^2(\theta, f_\text{sys})\bigr]\biggr\}
+	\ln\mathcal{L}(\bar{S}| \theta, f_\text{cal} ) \equiv - \dfrac{1}{2}\sum_i\biggl\{\dfrac{[\bar{S}_i - \bar{S}_i(\theta)]^2}{\tilde{\sigma}_i^2(\theta, f_\text{cal})} + \ln\bigl[2\pi \tilde{\sigma}_i^2(\theta, f_\text{cal})\bigr]\biggr\}
 
      where :math:`\bar{S}_i` is the i-th measured flux and :math:`\bar{S}_i(\theta)` the model prediction for the i-th measured flux
      (see presentation paper for further details, some information on this can also be found in the
      `emcee online documentation <https://emcee.readthedocs.io/en/stable/tutorials/line/#maximum-likelihood-estimation>`_).
+     Since :math:`\tilde{\sigma}_i` depends on the parameters, the logarithmic term is what prevents :math:`f_\text{cal}` from growing without bound.
+     ``f_cal`` can also be fixed (``noise_parameters = {'f_cal' : 0.05}``).
 
    * ``None``: no-particular action is performed to model eventual systematics in the error measurements,
      it is assumed that all the sources of uncertainty have been already accounted for when estimating errors on the observed fluxes.
@@ -365,7 +395,7 @@ Sampling and output format choices
 This last section allows to choose a sampler, regulates its behaviour and the choices for the output format.
 The parameters to set are the following:
 
-1. ``sampler`` (default ``= 'emcee'``) choose between
+1. ``sampler`` (default ``= 'dynesty'``) choose between
 
    * `Emcee sampler <https://emcee.readthedocs.io>`_ provides an implementation of the Markov-Chain Monte Carlo (MCMC) technique.
      Specifically, it implements an ensemble sampler with affine invariance `Goodman & Weare, 2010 <https://ui.adsabs.harvard.edu/abs/2010CAMCS...5...65G/abstract>`_ that,

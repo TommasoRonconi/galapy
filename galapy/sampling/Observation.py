@@ -94,6 +94,25 @@ def canonical_aux ( aux ) :
     return { check_aux_key( k ) : canonical_aux_value( k, v )
              for k, v in aux.items() }
 
+def canonical_uplims ( uplims ) :
+    """Validate the upper-limit flags and return them as a boolean array.
+
+    Booleans are returned as they are; integers or floats are accepted only if
+    every value is 0 or 1. Anything else raises: an integer array used as a
+    mask would silently act as a list of indices instead (``~1 == -2``).
+    """
+    arr = numpy.asarray( uplims )
+    if arr.dtype.kind == 'b' :
+        return arr
+    if arr.dtype.kind in 'iuf' and numpy.all( ( arr == 0 ) | ( arr == 1 ) ) :
+        return arr.astype( bool )
+    raise ValueError(
+        'uplims must contain booleans (True = upper limit), or the integers '
+        f'0 and 1; got values of dtype "{arr.dtype}"'
+        + ( f': {numpy.unique( arr ).tolist()}.'
+            if arr.dtype.kind in 'iuf' else '.' )
+    )
+
 class Observation () :
     
     def __init__ ( self, bands, fluxes, errors, uplims, pms, aux = None ) :
@@ -121,6 +140,7 @@ class Observation () :
           sequence of booleans identifying whether the values listed 
           in argument `fluxes` should be considered non-detection (`True`)
           or a detection (`False`)
+          (the integers 1 and 0 are also accepted and converted to booleans)
 
         pms : galapy.PhotometricSystem.PMS
           instance of type ``galapy.PhotometricSystem.PMS`` with 
@@ -166,7 +186,7 @@ class Observation () :
         # of the bands defined in the photometric system
         self.fluxes = numpy.asarray( [ data[k][0] for k in self.pms.keys ] )
         self.errors = numpy.asarray( [ data[k][1] for k in self.pms.keys ] )
-        self.uplims = numpy.asarray( [ data[k][2] for k in self.pms.keys ] )
+        self.uplims = canonical_uplims( [ data[k][2] for k in self.pms.keys ] )
 
         # auxiliary data (validated and copied)
         self.aux = canonical_aux( aux )

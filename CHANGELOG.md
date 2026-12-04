@@ -75,6 +75,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   likelihoods as much as the galaxy models. Its docstring and the
   custom-likelihood guide state the condition (normalised densities of the
   same data, same treatment of upper limits, same units).
+- The built-in log-likelihood (`Run.loglikelihood`, through
+  `Statistics.gaussian_loglikelihood`) is now normalised: it always includes
+  the terms `-1/2 ln(2 pi sigma^2)` of the detections and, with
+  `method_uplims = 'chi2'`, of the upper limits. Up to v0.6.2 they were
+  included only with a noise model. **Without a noise model, posteriors and
+  best fits are unchanged, but the log-likelihood values and the
+  log-evidence shift by the constant `-K`**, with `K = 1/2 sum ln(2 pi
+  sigma^2)` over detections and upper limits (`'chi2'`, `'S12'`) or over the
+  detections only (`'simple'`), errors in mJy. `K` depends on the flux units
+  and can be tens to hundreds of nats (`K` is about -3.7 nats per band for
+  errors of 0.01 mJy). Do not compare evidences of runs without a noise model made with
+  v0.6.2 or earlier with those of later runs: the likelihood marker in the
+  results file is unchanged, so `bayes_factor` cannot detect the mix. The
+  same applies to custom likelihoods that call the built-in one. With a noise
+  model nothing changes for `'chi2'` and `'S12'` (see Fixed for `'simple'`).
+  Bayes factors between a variant with a noise model and one without, which
+  were off by `K` (e.g. +37 nats in favour of the noise variant for 10 bands
+  with errors of 0.01 mJy), are now correct.
+- `Statistics.chi2_uplim` (the `'S12'` term) returns `-2 sum ln Phi(z)`, with
+  `z = (limit - model) / error`, computed with `scipy.special.log_ndtr`. It
+  no longer includes the factor `sqrt(2 pi) sigma`, and it stays accurate far
+  in the tail, where the old expression lost precision and returned `-inf`
+  for `z` below about -8.3 (a model flux more than 8.3 sigma above the
+  limit).
+- `Statistics.simple_uplim` returns `+inf` for a model flux above the limit,
+  in the chi-square convention of the other terms (it returned `-inf`, and
+  the result came out right only through the final finiteness check), and
+  also rejects NaN model fluxes. New `Statistics.gaussian_deviance` (the
+  normalised term of detections and of `'chi2'` limits); `f_uplims['chi2']`
+  points to it.
+- An invalid `method_uplims` raises `ValueError` listing the valid methods,
+  from `gaussian_loglikelihood` and, in `galapy-fit`, before any job is built
+  (it was a bare `KeyError` inside the workers; the intended message referred
+  to undefined names).
 
 ### Fixed
 - `Results` objects pickled by older versions failed in `dump`, and those
@@ -99,6 +133,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `StarFormationHistory` and `sampling.Results`. Python will eventually turn
   these into errors. The docstrings are now raw strings, or the backslash is
   doubled where a docstring already escaped others; their text is unchanged.
+- A noise model with all its parameters fixed (e.g. `noise_parameters =
+  {'f_cal' : 0.05}`) made the built-in likelihood raise `KeyError: 'noise'`
+  at its first call, in every release since v0.0.3-lw; `Results.get_residuals`,
+  `get_chi2` and `sed_residuals_res` failed the same way. The fixed values
+  are now used.
+- With `method_uplims = 'simple'` and a noise model, the likelihood also
+  included the term `-1/2 ln(2 pi sigma'^2)` of the upper limits, whose
+  errors `'simple'` does not use. The term depends on the parameters: it
+  rewarded small model fluxes in the limit bands and a small `f_cal`, and was
+  unbounded for limits given with zero error. Posteriors and evidences of
+  such runs change.
+- Upper-limit flags given as integers (e.g. `uplims = [0, 0, 1]`; the
+  photometric-fit guide uses `uplims = [0]`) were used as indices, not as a mask: some bands were
+  counted twice and others skipped. `Observation` and `galapy-fit` now accept
+  booleans, or the integers/floats 0 and 1 (converted to booleans), and raise
+  `ValueError` for anything else.
+- The parameter-file template described `'S12'` the wrong way round (a
+  Gaussian centred on the data integrated up to the model flux) and said
+  `'simple'` gives `+infty` for an accepted model; the parameter-file guide
+  called the calibration-error parameter `f_sys` (it is `f_cal`), gave
+  `None` as the default `noise_model` (the generated file uses
+  `'calibration_error'`) and the unnormalised `'S12'` formula. Both are
+  corrected and describe the normalised terms.
 
 ### Internal
 - Tests: `tests/Test_Results.py` covers the `label`/`log` arguments of
@@ -123,6 +180,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   guide and the templates document `aux_data` in both modes.
 - Docs: item 10 of the hyperparameter list in the parameter-file guide was
   mis-indented, which made Sphinx warn and break the list.
+- Tests: new `tests/Test_Likelihood.py` checks the built-in likelihood
+  against an independent reference built on `scipy.stats.norm`, for the
+  three `method_uplims` with and without a noise model, its relation to the
+  v0.6.2 formula (shift by `K` without noise, unchanged with noise for
+  `'chi2'`/`'S12'`), fixed noise parameters (likelihood and residuals), the
+  `'S12'` tail, and the validation of `uplims` and `method_uplims`.
 - CI: the GitHub Actions used by both workflows are updated to the majors that
   run natively on Node 24 — `actions/checkout` and `actions/upload-artifact`
   and `actions/download-artifact` to v7, `actions/setup-python` to v7 and
