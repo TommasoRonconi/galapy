@@ -185,7 +185,7 @@ class ismPhase ():
         return self.core.emission( wavelength )
 
     def attenuation ( self, wavelength ) :
-        """ Computes the ISM attenuation at given wavelength.
+        r""" Computes the ISM attenuation at given wavelength.
 
         Parameters
         ----------
@@ -199,7 +199,7 @@ class ismPhase ():
         return self.core.attenuation( wavelength )
 
     def extinction ( self, wavelength ) :
-        """ Computes the ISM extinction at given wavelength.
+        r""" Computes the ISM extinction at given wavelength.
 
         Parameters
         ----------
@@ -370,7 +370,7 @@ class ISM () :
         return;
 
     def total_attenuation ( self, wavelength, tt ) :
-        """Function computing the total attenuation due to MCs and DD.
+        r"""Function computing the total attenuation due to MCs and DD.
         
         Note that the output is flattened and the total size depends on the
         size of the input arrays.

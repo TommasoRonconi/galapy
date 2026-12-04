@@ -590,7 +590,7 @@ class Results () :
         return bool( log )
 
     def add_property ( self, func, name = None, label = None, log = None ) :
-        """Compute and store one or more additional derived quantities.
+        r"""Compute and store one or more additional derived quantities.
 
         The new quantities are evaluated over all the stored samples exactly
         like the default ones (``SED``, ``Mstar``, ...) and become available to

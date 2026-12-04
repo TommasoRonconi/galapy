@@ -92,6 +92,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   infinite log-evidence, or two of opposite sign) it warns that one of the
   runs has probably failed. Its docstring no longer calls
   `exp(logz1 - logz2)` the log Bayes factor.
+- Importing galapy from a fresh copy on Python 3.12 or later printed
+  `SyntaxWarning: invalid escape sequence` for eight docstrings with LaTeX
+  markup (`\cdot`, `\mathring`, `\odot`, `\mathrm`) in
+  `CompositeStellarPopulation`, `Galaxy`, `InterStellarMedium`,
+  `StarFormationHistory` and `sampling.Results`. Python will eventually turn
+  these into errors. The docstrings are now raw strings, or the backslash is
+  doubled where a docstring already escaped others; their text is unchanged.
 
 ### Internal
 - Tests: `tests/Test_Results.py` covers the `label`/`log` arguments of
@@ -114,6 +121,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reads `state.data.aux`, the independence of the external datum from the
   fitted photometry, what can and cannot be compared); the parameter-file
   guide and the templates document `aux_data` in both modes.
+- Docs: item 10 of the hyperparameter list in the parameter-file guide was
+  mis-indented, which made Sphinx warn and break the list.
 - CI: the GitHub Actions used by both workflows are updated to the majors that
   run natively on Node 24 — `actions/checkout` and `actions/upload-artifact`
   and `actions/download-artifact` to v7, `actions/setup-python` to v7 and

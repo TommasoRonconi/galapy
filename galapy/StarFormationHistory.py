@@ -28,7 +28,7 @@ sfh_tunables = {
 """
     
 def sfh_build_params ( tau_quench = 2.e+10, model = 'insitu', **kwargs ) :
-    """ Builds the parameter dictionary for a given SFH model.
+    r""" Builds the parameter dictionary for a given SFH model.
 
     Parameters
     ----------

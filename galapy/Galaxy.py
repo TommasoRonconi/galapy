@@ -673,7 +673,7 @@ class GXY ( Model ) :
         return self.csp.L[:, itmax, self.csp._timetuple[2][0]] * Mweight
     
     def get_emission ( self, store_attenuation = False, **kwargs ) :
-        """Returns the overall emission coming from a galaxy with given parameterisation.
+        r"""Returns the overall emission coming from a galaxy with given parameterisation.
         The resulting shape of the SED depends on the components the galaxy object has
         been built with. This authomatically deals with the interplay among the different
         active components.
@@ -806,8 +806,8 @@ class GXY ( Model ) :
 
         .. math::
             
-            S(\\lambda_O) = \\lambda_R^2 \cdot 
-            \\dfrac{L_\\text{tot}(\\lambda_R) (1 + z)}{4\\;\\pi\\;c\\;D_L^2(z)} \cdot
+            S(\\lambda_O) = \\lambda_R^2 \\cdot 
+            \\dfrac{L_\\text{tot}(\\lambda_R) (1 + z)}{4\\;\\pi\\;c\\;D_L^2(z)} \\cdot
             e^{-\\tau_\\text{IGM}(z)}
 
         where :math:`\\lambda_R` and :math:`\\lambda_O` are the rest-frame and observer's frame
