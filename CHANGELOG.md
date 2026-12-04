@@ -235,6 +235,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   supported route on that platform, and it is covered by the manylinux wheels.
   On Linux, Python 3.8 and 3.9 are tested on `ubuntu-24.04`: `ubuntu-latest`
   (Ubuntu 26.04) has no pre-built 3.8/3.9 for `actions/setup-python`.
+- CI: the build workflow can also be started by hand (`workflow_dispatch`),
+  from any branch, to check that wheels and sdist build before a release;
+  manual runs do not publish (the PyPI upload runs on tags only).
 - CI: cibuildwheel stays pinned to v3.4.1, the last series that builds
   `cp38` wheels. This also keeps CPython 3.15 out: support for it starts with
   cibuildwheel 4.x, and `h5py`, a runtime dependency, has no `cp315` wheels
