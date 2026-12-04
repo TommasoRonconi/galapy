@@ -24,6 +24,7 @@ from types import SimpleNamespace
 
 from galapy.sampling import Run
 from galapy.sampling.Run import PipelineState, _expand_hyperpar, _model_suffixes
+from galapy.sampling.Run import _unique_suffixes
 from galapy.Galaxy import PhotoGXY
 from galapy.sampling.Observation import Observation
 from galapy.sampling.Statistics import transform_to_prior_unit_cube
@@ -663,3 +664,200 @@ class TestExpandHyperpar:
                 fluxes=fluxes, errors=errors, uplims=uplims,
                 run_id=['a', 'b'],
             ))
+
+
+# ===========================================================================
+# Unique output names for model variants (v0.6.3)
+# ===========================================================================
+
+class TestUniqueRunIds:
+    """Variants differing only in settings that the suffixes did not encode
+    used to share a run_id, so their results files overwrote each other."""
+
+    @staticmethod
+    def _ids(**overrides):
+        jobs = _expand_hyperpar(_make_hyperpar(**overrides))
+        ids = [j.run_id for j in jobs]
+        assert len(set(ids)) == len(ids)
+        return ids
+
+    def test_noise_model_is_encoded(self):
+        models = [dict(noise_model=None), dict(noise_model='calibration_error')]
+        assert self._ids(run_id='g', models=models) == [
+            'g_NoiseNone', 'g_Noisecalibration_error']
+
+    def test_shared_noise_model_overridden_by_none(self):
+        # the shared block has a noise model, one variant switches it off
+        models = [dict(), dict(noise_model=None)]
+        assert self._ids(run_id='g', noise_model='calibration_error',
+                         models=models) == [
+            'g_Noisecalibration_error', 'g_NoiseNone']
+
+    def test_ssp_lib_is_encoded(self):
+        models = [dict(ssp_lib='parsec22.NT'), dict(ssp_lib='bc03.basel.chab')]
+        assert self._ids(run_id='g', models=models) == [
+            'g_SSPparsec22.NT', 'g_SSPbc03.basel.chab']
+
+    def test_galaxy_parameters_only_get_the_index(self):
+        models = [dict(galaxy_parameters={'ism.f_MC': 0.3}),
+                  dict(galaxy_parameters={'ism.f_MC': 0.7})]
+        assert self._ids(run_id='g', models=models) == ['g_m0', 'g_m1']
+
+    def test_index_goes_on_every_variant(self):
+        # variants 0 and 1 collide, variant 2 does not: all get the index
+        models = [dict(sfh_model='insitu', noise_parameters={'f_cal': 0.01}),
+                  dict(sfh_model='insitu', noise_parameters={'f_cal': 0.10}),
+                  dict(sfh_model='delayedexp')]
+        assert self._ids(run_id='g', models=models) == [
+            'g_SFHinsitu_m0', 'g_SFHinsitu_m1', 'g_SFHdelayedexp_m2']
+
+    def test_catalogue_with_colliding_variants(self):
+        N = 2
+        models = [dict(noise_parameters={'f_cal': 0.01}),
+                  dict(noise_parameters={'f_cal': 0.10})]
+        ids = self._ids(fluxes=np.stack([FLUXES] * N),
+                        errors=np.stack([ERRORS] * N),
+                        uplims=np.zeros((N, len(BANDS)), dtype=bool),
+                        models=models)
+        assert sorted(ids) == ['obj0_m0', 'obj0_m1', 'obj1_m0', 'obj1_m1']
+
+    def test_single_source_empty_run_id(self):
+        # an empty run_id would fall back to the date and time, the same for
+        # variants finishing in the same minute
+        models = [dict(noise_parameters={'f_cal': 0.01}),
+                  dict(noise_parameters={'f_cal': 0.10})]
+        ids = self._ids(run_id='', models=models)
+        assert all(ids)
+
+    def test_existing_suffixes_unchanged(self):
+        models = [dict(do_AGN=False), dict(do_AGN=True)]
+        assert self._ids(run_id='g', models=models) == ['g_AGNFalse', 'g_AGNTrue']
+
+    def test_no_index_when_already_unique(self):
+        models = [dict(sfh_model='insitu', noise_model=None),
+                  dict(sfh_model='delayedexp', noise_model=None)]
+        assert self._ids(run_id='g', models=models) == [
+            'g_SFHinsitu', 'g_SFHdelayedexp']
+
+    def test_unique_suffixes_helper(self):
+        assert _unique_suffixes(['a', 'b']) == ['a', 'b']
+        assert _unique_suffixes(['a', 'a', 'b']) == ['a_m0', 'a_m1', 'b_m2']
+        assert _unique_suffixes(['', '']) == ['m0', 'm1']
+
+
+# ===========================================================================
+# The cosmo hyper-parameter reaches the model (v0.6.3)
+# ===========================================================================
+
+def _cosmo_dict(name):
+    """A custom-cosmology dictionary, tabulated from a pre-computed one."""
+    from galapy.Cosmology import CSM
+    csm = CSM(name)
+    return {'redshift': np.asarray(csm.DL.get_x()),
+            'luminosity_distance': np.asarray(csm.DL.get_y()),
+            'age': np.asarray(csm.age.get_y())}
+
+
+def _dl(name, z=1.0):
+    from galapy.Cosmology import CSM
+    return float(CSM(name).DL(z))
+
+
+@pytest.fixture
+def captured_states(monkeypatch):
+    """Replace the samplers with a stub recording the state they receive."""
+    seen = []
+    def _fake(state, **kwargs):
+        seen.append(state)
+    monkeypatch.setattr(Run, '_sample_serial', _fake)
+    monkeypatch.setattr(Run, '_sample_parallel', _fake)
+    return seen
+
+
+class TestCosmology:
+
+    def test_reference_cosmologies_differ(self):
+        # otherwise the tests below would not tell them apart
+        assert _dl('WMAP9') != pytest.approx(_dl('Planck18'), rel=1e-3)
+
+    def test_jobs_carry_cosmo(self):
+        jobs = _expand_hyperpar(_make_hyperpar(cosmo='WMAP9'))
+        assert jobs[0].cosmo == 'WMAP9'
+
+    def test_default_without_the_key(self):
+        hp = _make_hyperpar()
+        assert not hasattr(hp, 'cosmo')
+        assert _expand_hyperpar(hp)[0].cosmo == 'Planck18'
+
+    def test_same_cosmology_for_every_variant(self):
+        # a 'cosmo' key in a models entry is ignored: one cosmology per file
+        models = [dict(do_AGN=False), dict(do_AGN=True, cosmo='Planck15')]
+        jobs = _expand_hyperpar(_make_hyperpar(cosmo='WMAP9', models=models))
+        assert [j.cosmo for j in jobs] == ['WMAP9', 'WMAP9']
+
+    @pytest.mark.parametrize('cosmo', [42, None, {'redshift': [0., 1.]}])
+    def test_invalid_raises_before_any_job(self, cosmo):
+        with pytest.raises(ValueError, match='not a valid cosmology'):
+            _expand_hyperpar(_make_hyperpar(cosmo=cosmo))
+
+    @pytest.mark.parametrize('cosmo', ['WMAP9', 'dict'])
+    def test_catalogue_worker_builds_the_model_with_it(self, captured_states, cosmo):
+        value = _cosmo_dict('WMAP9') if cosmo == 'dict' else cosmo
+        N = 2
+        jobs = _expand_hyperpar(_make_hyperpar(
+            fluxes=np.stack([FLUXES] * N), errors=np.stack([ERRORS] * N),
+            uplims=np.zeros((N, len(BANDS)), dtype=bool), cosmo=value))
+        for job in jobs:
+            Run._catalogue_worker(job)
+        assert len(captured_states) == N
+        for state in captured_states:
+            assert float(state.model.cosmo.DL(1.0)) == pytest.approx(_dl('WMAP9'), rel=1e-12)
+            # the model dump (stored in the results files) carries it too
+            dumped = state.model.dump()['cosmo']
+            assert np.allclose(dumped['luminosity_distance'],
+                               _cosmo_dict('WMAP9')['luminosity_distance'])
+
+    @pytest.mark.parametrize('serial', [True, False])
+    def test_run_builds_the_model_with_it(self, captured_states, monkeypatch,
+                                          tmp_path, serial):
+        import sys
+        pfile = tmp_path / 'params.py'
+        pfile.write_text(f'''
+import numpy
+bands  = {BANDS!r}
+fluxes = numpy.array( {FLUXES.tolist()!r} )
+errors = 0.1 * fluxes
+uplims = None
+filters = bands
+filters_custom = None
+method_uplims = 'chi2'
+cosmo = 'WMAP9'
+sfh_model = 'insitu'
+ssp_lib = 'parsec22.NT'
+do_AGN = False
+do_Radio = False
+do_Xray = False
+lstep = None
+noise_model = None
+noise_kwargs = {{}}
+noise_parameters = {{}}
+galaxy_parameters = {BASE_PARAMS!r}
+sampler = 'dynesty'
+nwalkers = None
+nsamples = None
+sampler_kw = {{}}
+sampling_kw = {{}}
+loglikelihood = None
+output_directory = {str(tmp_path)!r}
+run_id = 'g'
+store_method = 'hdf5'
+store_lightweight = False
+pickle_sampler = False
+pickle_raw = False
+''')
+        argv = ['galapy-fit', str(pfile)] + (['--serial'] if serial else [])
+        monkeypatch.setattr(sys, 'argv', argv)
+        Run._run()
+        assert len(captured_states) == 1
+        assert float(captured_states[0].model.cosmo.DL(1.0)) == pytest.approx(
+            _dl('WMAP9'), rel=1e-12)

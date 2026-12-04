@@ -212,12 +212,14 @@ Nonetheless, the user should set these values according to the needs of the exam
    .. code-block:: python
       
       cosmo = {
-          'redshift' = [ ... ], # the redshift grid of chosen size N
-	  'luminosity_distance' = [ ... ], # luminosity distance values defined on the N-size redshift grid
-	  'age' = [ ... ] # age of the Universe values defined on the N-size redshift grid 
+          'redshift'            : [ ... ], # the redshift grid of chosen size N
+          'luminosity_distance' : [ ... ], # luminosity distance [Mpc] on the N-size redshift grid
+          'age'                 : [ ... ], # age of the Universe [yr] on the N-size redshift grid
       }
 
    The values provided will be linearly interpolated within the provided redshift grid and linearly extrapolated from the extremes outside of the redshift grid.
+   Luminosity distances are in Mpc and ages in years.
+   The same cosmology is used for all the sources and model variants of a parameter file (it cannot be set per entry of ``models``).
 
 2. ``sfh_model`` (default ``= 'insitu'``) the star-formation history model of choice. The available parameterised models are listed below:
 
@@ -629,6 +631,14 @@ shared values.
 the data and the likelihood are the same for all the variants of a source, so that their evidences
 can be compared (see :ref:`custom_likelihood`).
 
+.. warning::
+
+   Only the keys listed above are honoured in a variant dictionary: any other key
+   (e.g. ``method_uplims``, ``lstep``, ``cosmo``, ``bands``) is **silently ignored**, and the
+   value of the shared block is used. Not every combination of settings can therefore be
+   expressed as variants of one parameter file. For those, write separate parameter files and
+   give them different ``output_directory`` values, so that their results cannot overwrite each other.
+
 GalaPy launches one independent fit per ``(source, variant)`` pair (``N x K`` jobs in
 total) distributed across CPUs exactly as for a single-source multi-processing run.
 
@@ -665,9 +675,15 @@ When ``models`` is left empty or absent, a single model is applied to all source
 .. note::
 
    When ``K > 1`` model variants are specified, output filenames receive an
-   auto-generated suffix encoding the varying keys.
+   auto-generated suffix encoding the keys that vary across the variants:
+   ``sfh_model`` (``SFH``), ``do_AGN`` (``AGN``), ``do_Radio`` (``Radio``), ``do_Xray`` (``Xray``),
+   ``noise_model`` (``Noise``) and ``ssp_lib`` (``SSP``).
    For example, with the AGN example above, results for source ``src_A`` are written
    to files prefixed ``src_A_AGNFalse`` and ``src_A_AGNTrue``.
+   If two variants would still get the same name, because they differ only in settings that the
+   suffix does not encode (e.g. ``galaxy_parameters`` or ``noise_parameters``), the index of the
+   variant in ``models`` is appended to the suffix of every variant: ``src_A_SFHinsitu_m0``,
+   ``src_A_SFHinsitu_m1``, ..., or ``src_A_m0``, ``src_A_m1``, ... when none of the keys above varies.
 
 **Source identifiers**
 

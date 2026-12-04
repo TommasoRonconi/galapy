@@ -156,6 +156,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `None` as the default `noise_model` (the generated file uses
   `'calibration_error'`) and the unnormalised `'S12'` formula. Both are
   corrected and describe the normalised terms.
+- In a parameter file with several `models`, variants that differed only in
+  settings not encoded in the output names (`noise_model`, `ssp_lib`,
+  `galaxy_parameters`, `noise_parameters`, `noise_kwargs`) got the same
+  `run_id` and overwrote each other's results files. The names now also
+  encode `noise_model` (`Noise...`) and `ssp_lib` (`SSP...`) when they vary,
+  and if two variants would still share a name, the index of the variant in
+  `models` is appended to every variant's suffix (`obj0_m0`, `obj0_m1`, or
+  `obj0_SFHinsitu_m0`, ...). Names are unchanged when only `sfh_model`,
+  `do_AGN`, `do_Radio` or `do_Xray` vary; when `noise_model` or `ssp_lib`
+  also vary, the names gain the corresponding part.
+- `galapy-fit` silently ignored the `cosmo` hyperparameter of the parameter
+  file, in every release since v0.0.3-lw: fits always used the Planck18
+  cosmology (distances, hence fluxes and luminosities, and the
+  age-of-the-Universe cap on `age`). Fits with `cosmo = 'Planck18'`, the
+  value in the generated parameter files, are unaffected; fits with another
+  cosmology were run with Planck18 instead (the results files store the
+  cosmology actually used, so affected runs can be identified). The value is
+  now applied to every job, and an invalid name or dictionary raises
+  `ValueError` before any job is built.
 
 ### Internal
 - Tests: `tests/Test_Results.py` covers the `label`/`log` arguments of
@@ -186,6 +205,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   v0.6.2 formula (shift by `K` without noise, unchanged with noise for
   `'chi2'`/`'S12'`), fixed noise parameters (likelihood and residuals), the
   `'S12'` tail, and the validation of `uplims` and `method_uplims`.
+- Tests: `tests/Test_Run.py` covers the unique output names of model
+  variants (noise model, SSP library, variants differing only in
+  `galaxy_parameters` or `noise_parameters`, catalogue and empty `run_id`).
+- Docs: the parameter-file guide and the template warn that keys other than
+  the documented ones are silently ignored in a `models` entry (use separate
+  parameter files with different `output_directory` values for other
+  combinations); the guide documents the naming of variant outputs, and its
+  example of a custom `cosmo` dictionary is now valid Python (it used `=`
+  instead of `:`).
 - CI: the GitHub Actions used by both workflows are updated to the majors that
   run natively on Node 24 — `actions/checkout` and `actions/upload-artifact`
   and `actions/download-artifact` to v7, `actions/setup-python` to v7 and

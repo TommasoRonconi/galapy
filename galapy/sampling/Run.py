@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from galapy.PhotometricSystem import PMS
 from galapy.Galaxy import PhotoGXY
 from galapy.Noise import CalibrationError
+from galapy.Cosmology import CSM
 from galapy.Handlers import ModelParameters
 from galapy.sampling.Statistics import gaussian_loglikelihood, f_uplims
 from galapy.sampling.Sampler import Sampler
@@ -630,15 +631,38 @@ def _model_suffixes ( resolved_variants ) :
         ( 'do_AGN',    'AGN'   ),
         ( 'do_Radio',  'Radio' ),
         ( 'do_Xray',   'Xray'  ),
+        ( 'noise_model', 'Noise' ),
+        ( 'ssp_lib',     'SSP'   ),
     ]
     varying = [
         ( key, pfx ) for key, pfx in _KEYS
-        if len( set( str( r[key] ) for r in resolved_variants ) ) > 1
+        if len( set( str( r.get( key ) ) for r in resolved_variants
+                     if r.get( key ) is not None ) ) > 1
     ]
     return [
-        '_'.join( f'{pfx}{r[key]}' for key, pfx in varying )
+        '_'.join( f'{pfx}{r[key]}' for key, pfx in varying
+                  if r.get( key ) is not None )
         for r in resolved_variants
     ]
+
+################################################################################
+
+def _unique_suffixes ( suffixes ) :
+    """Make the name suffixes of the model variants unique.
+
+    Variants that differ only in settings not encoded by
+    :func:`_model_suffixes` (e.g. ``galaxy_parameters``, ``noise_parameters``
+    or ``noise_kwargs``) get the same suffix, hence the same output files,
+    and would overwrite each other. In that case the index of the variant in
+    ``models`` is appended to EVERY suffix ('SFHinsitu_m0', 'SFHinsitu_m1',
+    ..., or 'm0', 'm1', ... when no key varies), so that all the variants of
+    a parameter file are named the same way. Suffixes that are already
+    unique are returned unchanged.
+    """
+    if len( set( suffixes ) ) == len( suffixes ) :
+        return list( suffixes )
+    return [ f'{sfx}_m{j:d}' if sfx else f'm{j:d}'
+             for j, sfx in enumerate( suffixes ) ]
 
 ################################################################################
 
@@ -787,6 +811,24 @@ def _expand_hyperpar ( hyperpar ) :
     # valid methods. Both are checked here so that they are reported before
     # any job is built.
     uplims_2d = canonical_uplims( uplims_2d )
+
+    # Cosmology, shared by all the jobs (a name of the database or a
+    # dictionary of tabulated values). Built once here, so that an invalid
+    # value is reported before any job is built, and the data file is in
+    # place before the workers need it.
+    cosmo = getattr( hyperpar, 'cosmo', 'Planck18' )
+    try :
+        CSM( cosmo )
+    except Exception as err :
+        what = repr( cosmo ) if isinstance( cosmo, str ) else (
+            'the dictionary given' if isinstance( cosmo, Mapping )
+            else f'an object of type "{type( cosmo ).__name__}"' )
+        raise ValueError(
+            f'cosmo: {what} is not a valid cosmology ({type( err ).__name__}: '
+            f'{err}). Use the name of a pre-computed cosmology (e.g. '
+            "'Planck18') or a dictionary with keys 'redshift', "
+            "'luminosity_distance' and 'age'."
+        ) from err
     if not isinstance( hyperpar.method_uplims, str ) or hyperpar.method_uplims not in f_uplims :
         raise ValueError(
             f'method_uplims = {hyperpar.method_uplims!r} is not valid, valid '
@@ -906,10 +948,17 @@ def _expand_hyperpar ( hyperpar ) :
                 do_AGN    = mv.get( 'do_AGN',    hyperpar.do_AGN    ),
                 do_Radio  = mv.get( 'do_Radio',  hyperpar.do_Radio  ),
                 do_Xray   = mv.get( 'do_Xray',   hyperpar.do_Xray   ),
+                # as a string, so that "no noise model" ('None') is a value
+                # that distinguishes the variants, not a missing key
+                noise_model = str( mv.get( 'noise_model', hyperpar.noise_model ) ),
+                ssp_lib     = mv.get( 'ssp_lib',
+                                      getattr( hyperpar, 'ssp_lib', 'parsec22.NT' ) ),
             )
             for mv in model_variants
         ]
-        model_sfx = _model_suffixes( resolved )
+        # unique even when the variants differ only in settings that the
+        # suffixes do not encode: otherwise their output files coincide
+        model_sfx = _unique_suffixes( _model_suffixes( resolved ) )
     else :
         model_sfx = [ '' ]
 
@@ -949,6 +998,7 @@ def _expand_hyperpar ( hyperpar ) :
                 noise_parameters  = mv.get( 'noise_parameters', hyperpar.noise_parameters ),
                 noise_kwargs      = mv.get( 'noise_kwargs',     hyperpar.noise_kwargs     ),
                 lstep             = hyperpar.lstep,
+                cosmo             = cosmo,
                 method_uplims     = hyperpar.method_uplims,
                 loglikelihood     = custom_logl,
                 aux_data          = aux_per_source[ i ],
@@ -1007,7 +1057,8 @@ def _catalogue_worker ( job ) :
         do_AGN       = job.do_AGN,
         noise_model  = job.noise_model,
         noise_params = job.noise_parameters,
-        gxy_kwargs   = { 'lstep' : job.lstep },
+        gxy_kwargs   = { 'lstep' : job.lstep,
+                         'cosmo' : getattr( job, 'cosmo', 'Planck18' ) },
         noise_kwargs = job.noise_kwargs,
         filter_kwargs = job.filters_custom or {},
         loglikelihood = getattr( job, 'loglikelihood', None ),
@@ -1159,7 +1210,8 @@ def _run () :
             do_AGN       = job.do_AGN,
             noise_model  = job.noise_model,
             noise_params = job.noise_parameters,
-            gxy_kwargs   = { 'lstep' : job.lstep },
+            gxy_kwargs   = { 'lstep' : job.lstep,
+                             'cosmo' : getattr( job, 'cosmo', 'Planck18' ) },
             noise_kwargs = job.noise_kwargs,
             filter_kwargs = job.filters_custom if job.filters_custom is not None else {},
             loglikelihood = getattr( job, 'loglikelihood', None ),
@@ -1375,6 +1427,13 @@ aux_data = None
 #
 # 'aux_data' and 'loglikelihood' cannot be set per variant: the data and the
 # likelihood are the same for all the variants of a source.
+# Any other key is silently ignored (the shared value is used): settings that
+# cannot be expressed as variants need separate parameter files, with
+# different output_directory values so that results cannot overwrite each
+# other.
+# Output names get a suffix encoding the keys that vary (e.g. 'obj0_AGNTrue');
+# variants that would share a name (e.g. differing only in galaxy_parameters)
+# get the variant index appended to every suffix ('obj0_m0', 'obj0_m1', ...).
 models = []
 """,
 }
