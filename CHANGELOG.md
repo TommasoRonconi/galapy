@@ -29,6 +29,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `labels` and `log_scale` arguments of `corner_derived` still take
   precedence. The lightweight HDF5 output stores no derived quantities, so
   neither the custom ones nor their settings survive it.
+- New `aux_data` hyperparameter in the observation block of the parameter
+  file: data of the object beyond photometry (e.g. an external stellar-mass
+  estimate and its error) for a custom likelihood to use. It is a dictionary
+  of numbers, booleans, strings or arrays of numbers/booleans, with NaN
+  flagging a missing value; the likelihood reads it as `state.data.aux`. It is
+  stored with the observation (`Observation.aux`) and therefore saved in every
+  results file, full or lightweight, so each fit keeps a record of the data it
+  used. In a catalogue run every value holds one entry per source, in the
+  order of the rows of `fluxes`, and each source receives its own entry (by
+  position, also from a pandas column). This replaces binding per-object data
+  with `functools.partial`, which still works but records nothing and, in a
+  catalogue run, applies the same values to every source. `aux_data` cannot
+  be set per entry of `models`, and providing it with the built-in likelihood,
+  which ignores it, triggers a warning. `Observation`, `initialize` and
+  `PipelineState.initialize` accept it as `aux`/`aux_data`. Results files
+  without auxiliary data stay readable by v0.6.2; galapy 0.6.2 cannot load a
+  file that has them (HDF5 files fail in `load_results` with "unexpected
+  keyword argument 'aux'"; pickled `Results` load, but fail in
+  `get_observation` and in the plots that use it).
+- `galapy-fit` evaluates a custom likelihood once at the centre of the prior
+  before sampling each object, so that a likelihood that raises (e.g. reading
+  an `aux_data` entry the parameter file does not provide) stops the run with
+  an error naming the likelihood and the object, instead of failing inside the
+  sampler's worker processes.
+- `model_comparison.bayes_factor` also compares the data the two runs were
+  fitted to, when given two `Results` objects, and warns if the bands,
+  fluxes, errors, upper limits or auxiliary data differ (NaN equals NaN).
+  Before, two runs of the same likelihood function on different data were
+  compared silently.
 
 ### Changed
 - `Results.add_property` now rejects names that would break the object or
@@ -40,6 +69,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reloaded. Names of quantities already stored can still be reused, to
   recompute them. All arguments are now checked before the per-sample
   computation starts.
+- The `bayes_factor` warning for runs with different likelihoods no longer
+  says that their evidences are "not comparable": two normalised likelihoods
+  of the same data can be compared, but the ratio then measures the
+  likelihoods as much as the galaxy models. Its docstring and the
+  custom-likelihood guide state the condition (normalised densities of the
+  same data, same treatment of upper limits, same units).
 
 ### Fixed
 - `Results` objects pickled by older versions failed in `dump`, and those
@@ -67,6 +102,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tests: new `tests/Test_ModelComparison.py` covers `jeffreys_scale` (every
   band at its boundaries, the sign, ±inf and NaN, which had no tests before)
   and the non-finite inputs of `bayes_factor`.
+- Tests: new `tests/Test_AuxData.py` covers `aux_data`: validation and
+  canonical types in `Observation`, round-trips in memory, through HDF5 and
+  through `Results`, the per-source split in `_expand_hyperpar` (model
+  variants, pandas columns by position, string columns, errors), the plumbing
+  through `_catalogue_worker` and `_run`, the likelihood probe, the data check
+  of `bayes_factor`, and that both parameter-file templates still format and
+  compile.
+- Docs: the custom-likelihood guide is rewritten around `aux_data` (new
+  sections on per-object data and on catalogue runs, the stellar-mass example
+  reads `state.data.aux`, the independence of the external datum from the
+  fitted photometry, what can and cannot be compared); the parameter-file
+  guide and the templates document `aux_data` in both modes.
 - CI: the GitHub Actions used by both workflows are updated to the majors that
   run natively on Node 24 — `actions/checkout` and `actions/upload-artifact`
   and `actions/download-artifact` to v7, `actions/setup-python` to v7 and

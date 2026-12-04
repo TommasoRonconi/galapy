@@ -13,6 +13,7 @@ import argparse
 import functools
 import importlib.util
 from types import SimpleNamespace
+from collections.abc import Mapping
 
 from galapy.PhotometricSystem import PMS
 from galapy.Galaxy import PhotoGXY
@@ -20,7 +21,8 @@ from galapy.Noise import CalibrationError
 from galapy.Handlers import ModelParameters
 from galapy.sampling.Statistics import gaussian_loglikelihood
 from galapy.sampling.Sampler import Sampler
-from galapy.sampling.Observation import Observation
+from galapy.sampling.Observation import ( Observation, check_aux_key,
+                                           canonical_aux_value )
 from galapy.sampling.Results import generate_output_base, dump_results
 
 _default_sampling_kw = {
@@ -66,7 +68,7 @@ class PipelineState :
             do_Radio     = False, do_Xray = False, do_AGN = False,
             noise_model  = None, noise_params = {},
             gxy_kwargs   = {}, noise_kwargs = {}, filter_kwargs = {},
-            loglikelihood = None
+            loglikelihood = None, aux_data = None
     ) :
 
         #########################################################################
@@ -77,7 +79,7 @@ class PipelineState :
         #########################################################################
         # Build observation
 
-        data = Observation( bands, fluxes, errors, uplims, pms )
+        data = Observation( bands, fluxes, errors, uplims, pms, aux = aux_data )
 
         #########################################################################
         # Build photometric galaxy
@@ -133,7 +135,7 @@ def initialize ( bands, fluxes, errors, uplims, filter_args, params,
                  do_Radio = False, do_Xray = False, do_AGN = False,
                  noise_model = None, noise_params = {},
                  gxy_kwargs = {}, noise_kwargs = {}, filter_kwargs = {},
-                 loglikelihood = None ) :
+                 loglikelihood = None, aux_data = None ) :
     """Build and return a :class:`PipelineState` for one object.
 
     This is a convenience wrapper around :meth:`PipelineState.initialize`
@@ -150,7 +152,7 @@ def initialize ( bands, fluxes, errors, uplims, filter_args, params,
         do_AGN       = do_AGN,      noise_model  = noise_model,
         noise_params = noise_params, gxy_kwargs  = gxy_kwargs,
         noise_kwargs = noise_kwargs, filter_kwargs = filter_kwargs,
-        loglikelihood = loglikelihood,
+        loglikelihood = loglikelihood, aux_data = aux_data,
     )
 
 ################################################################################
@@ -223,9 +225,10 @@ def loglikelihood_name ( func ) :
     a provenance marker in the results file so that two runs can be checked
     for likelihood compatibility before their evidences are compared.
     """
-    # A functools.partial binds per-object data, not behaviour: unwrap it
+    # A functools.partial binds arguments, not behaviour: unwrap it
     # (repeatedly, partials can nest) so that the marker identifies the
-    # underlying function. The bound values are not part of the marker.
+    # underlying function. The bound values are not part of the marker
+    # (per-object data belong in aux_data, recorded with the observation).
     while isinstance( func, functools.partial ) :
         func = func.func
     module   = getattr( func, '__module__',  None ) or '<unknown>'
@@ -634,6 +637,97 @@ def _model_suffixes ( resolved_variants ) :
 
 ################################################################################
 
+def _split_aux_data ( raw, N, catalogue ) :
+    """Validate the ``aux_data`` hyper-parameter and split it per source.
+
+    Parameters
+    ----------
+    raw : dict or None
+        Value of ``aux_data`` in the parameter file.
+    N : int
+        Number of sources.
+    catalogue : bool
+        Whether ``fluxes`` is 2-D (catalogue run). In a catalogue run every
+        value must hold one entry per source along its first axis, in the
+        order of the rows of ``fluxes``; in a single-source run values are
+        kept whole.
+
+    Returns
+    -------
+    list of dict
+        One validated dictionary per source (empty when ``raw`` is None).
+    """
+    if raw is None :
+        return [ {} for _ in range( N ) ]
+    if not isinstance( raw, Mapping ) :
+        raise TypeError(
+            'aux_data must be a dictionary mapping names to values, got an '
+            f'object of type "{type(raw).__name__}".'
+        )
+    for key in raw :
+        check_aux_key( key )
+
+    if not catalogue :
+        return [ { k : canonical_aux_value( k, v ) for k, v in raw.items() } ]
+
+    per_source = [ {} for _ in range( N ) ]
+    for key, value in raw.items() :
+        # numpy.asarray gives POSITIONAL access: a pandas Series indexed by
+        # labels would otherwise be read by label, silently pairing a source
+        # with another source's value.
+        arr = numpy.asarray( value )
+        if arr.ndim == 0 :
+            raise ValueError(
+                f'aux_data[{key!r}] is a single value, but this is a catalogue '
+                f'run with {N} sources: provide one entry per source, in the '
+                'order of the rows of fluxes (constants shared by all sources '
+                'belong in the likelihood module).'
+            )
+        if arr.shape[0] != N :
+            raise ValueError(
+                f'aux_data[{key!r}] has {arr.shape[0]} entries along its first '
+                f'axis but {N} sources were detected from the shape of fluxes.'
+            )
+        if arr.dtype.kind == 'O' :
+            if arr.ndim == 1 and all( isinstance( x, ( str, bytes ) ) for x in arr ) :
+                arr = numpy.asarray( [ x.decode() if isinstance( x, bytes ) else x
+                                       for x in arr ] )
+            else :
+                raise TypeError(
+                    f'aux_data[{key!r}] has dtype "object": convert it to an '
+                    'array of numbers (e.g. with .to_numpy(dtype=float) for a '
+                    'pandas column), using NaN for missing values.'
+                )
+        for i in range( N ) :
+            per_source[ i ][ key ] = canonical_aux_value( key, arr[ i ] )
+    return per_source
+
+def _probe_loglikelihood ( state, logl_kw, name = '' ) :
+    """Evaluate a custom likelihood once, in the calling process.
+
+    Errors of a custom likelihood (e.g. a missing ``aux_data`` entry) would
+    otherwise surface inside the sampler's worker processes, after the pool
+    has started, with a confusing traceback. The probe is evaluated at the
+    centre of the prior box; the result itself is not checked, only that the
+    call does not raise.
+    """
+    if state.loglikelihood is loglikelihood :
+        return
+    par = numpy.mean( state.handler.par_prior, axis = 1 )
+    try :
+        state.loglikelihood( par, state, **logl_kw )
+    except Exception as err :
+        where = f' for run "{name}"' if name else ''
+        raise RuntimeError(
+            f'The custom loglikelihood "{loglikelihood_name(state.loglikelihood)}" '
+            f'raised {type(err).__name__}: {err} when evaluated at the centre '
+            f'of the prior{where}, before sampling. Check that every quantity '
+            'it reads (e.g. state.data.aux[...]) is provided in the parameter '
+            'file.'
+        ) from err
+
+################################################################################
+
 def _expand_hyperpar ( hyperpar ) :
     """Expand a (possibly multi-source, multi-model) hyperpar into a flat list
     of NxK single-job SimpleNamespace objects.
@@ -691,12 +785,14 @@ def _expand_hyperpar ( hyperpar ) :
     K              = len( model_variants )
 
     # ------------------------------------------------------------------ #
-    # Step 2b — the log-likelihood is a top-level, run-wide setting       #
+    # Step 2b — one log-likelihood per parameter file                    #
     # ------------------------------------------------------------------ #
-    # Validate once, here, so that a malformed custom likelihood is reported
-    # in the main process before any job is built.
+    # Validate it here, so that a malformed custom likelihood is reported
+    # in the main process before any job is built. Per-object data for it
+    # travel with the observation (``aux_data``, Step 3b), not with the
+    # likelihood.
     custom_logl = getattr( hyperpar, 'loglikelihood', None )
-    _ = _resolve_loglikelihood( custom_logl )
+    resolved_logl = _resolve_loglikelihood( custom_logl )
 
     # It must NOT be overridable per model variant: the likelihood is the term
     # carrying the data, and the whole point of running K variants on the same
@@ -740,6 +836,31 @@ def _expand_hyperpar ( hyperpar ) :
                     )
                 per_source[ key ] = arr
                 del gp_base[ key ]
+
+    # ------------------------------------------------------------------ #
+    # Step 3b — auxiliary data for the likelihood, split per source      #
+    # ------------------------------------------------------------------ #
+    # Like the fluxes, ``aux_data`` is part of the dataset: identical for
+    # all model variants of a source, and stored with the observation in
+    # every results file.
+    for j, mv in enumerate( model_variants ) :
+        if 'aux_data' in mv :
+            raise ValueError(
+                f'models[{j}] specifies a per-variant "aux_data". Auxiliary '
+                'data are part of the dataset and must be identical across '
+                'model variants: set "aux_data" once at the top level of the '
+                'parameter file.'
+            )
+    aux_per_source = _split_aux_data( getattr( hyperpar, 'aux_data', None ),
+                                      N, catalogue = raw_fluxes.ndim == 2 )
+    if ( any( aux_per_source ) and
+         resolved_logl is loglikelihood ) :
+        warnings.warn(
+            'aux_data is provided but the run uses galapy\'s built-in '
+            'likelihood, which does not read it: the values are stored with '
+            'the observation but have no effect on the fit. Set '
+            '"loglikelihood" to a function reading state.data.aux to use them.'
+        )
 
     # ------------------------------------------------------------------ #
     # Step 4 — run_id list                                               #
@@ -814,6 +935,7 @@ def _expand_hyperpar ( hyperpar ) :
                 lstep             = hyperpar.lstep,
                 method_uplims     = hyperpar.method_uplims,
                 loglikelihood     = custom_logl,
+                aux_data          = aux_per_source[ i ],
                 sampler           = hyperpar.sampler,
                 nwalkers          = getattr( hyperpar, 'nwalkers', None ),
                 nsamples          = getattr( hyperpar, 'nsamples', None ),
@@ -873,7 +995,10 @@ def _catalogue_worker ( job ) :
         noise_kwargs = job.noise_kwargs,
         filter_kwargs = job.filters_custom or {},
         loglikelihood = getattr( job, 'loglikelihood', None ),
+        aux_data      = getattr( job, 'aux_data', None ),
     )
+    _probe_loglikelihood( state, { 'method_uplims' : job.method_uplims },
+                          job.run_id )
 
     cpus_per_job = getattr( job, 'cpus_per_job', 1 )
     _run_fn      = _sample_parallel if cpus_per_job > 1 else _sample_serial
@@ -1022,7 +1147,10 @@ def _run () :
             noise_kwargs = job.noise_kwargs,
             filter_kwargs = job.filters_custom if job.filters_custom is not None else {},
             loglikelihood = getattr( job, 'loglikelihood', None ),
+            aux_data      = getattr( job, 'aux_data', None ),
         )
+        _probe_loglikelihood( state, { 'method_uplims' : job.method_uplims },
+                              job.run_id )
 
         if args.serial :
             _sample_serial(
@@ -1127,6 +1255,20 @@ filters_custom = None
 # - 'S12' : modified version of the chi-squared integrating a gaussian, with mean = data-flux
 #           and std = data-error, up to the value of the model's flux (Sawicki, 2012)
 method_uplims = 'chi2'
+
+# Auxiliary data of the object, beyond photometry (advanced, optional).
+# Values that a custom log-likelihood needs (see 'loglikelihood' in the
+# sampler section), e.g. an external stellar-mass estimate. They are stored
+# with the observation in the results files; the built-in likelihood ignores
+# them. Provide a dictionary mapping names (letters, digits and underscores)
+# to numbers, booleans, strings or arrays of numbers, using NaN for a missing
+# value. The likelihood reads them as state.data.aux['name'].
+# A per-band array must follow the order of state.data.pms.keys (the bands
+# sorted by wavelength), not the order of 'bands'.
+#
+# Example:
+#   aux_data = {'logmstar' : 10.65, 'logmstar_err' : 0.15}
+aux_data = None
 """,
     'catalogue' : """
 # Multi-source catalogue run.
@@ -1161,6 +1303,21 @@ filters_custom = None
 # Method for treatment of upper limits.
 # Available methods: 'simple', 'chi2', 'S12'
 method_uplims = 'chi2'
+
+# Auxiliary data of the sources, beyond photometry (advanced, optional).
+# Values that a custom log-likelihood needs (see 'loglikelihood' in the
+# sampler section), e.g. external stellar-mass estimates. They are stored
+# with the observation in each source's results file; the built-in
+# likelihood ignores them. Provide a dictionary mapping names (letters,
+# digits and underscores) to arrays with ONE ENTRY PER SOURCE along the first
+# axis, in the order of the rows of 'fluxes' (build them from the same table),
+# using NaN for a missing value. Each source's likelihood reads its own value
+# as state.data.aux['name'].
+#
+# Example, with an archive loaded as in the example above:
+#   aux_data = {'logmstar'     : _data['logmstar'],
+#               'logmstar_err' : _data['logmstar_err']}
+aux_data = None
 
 # Model variants to test on each source (optional).
 # Each dict may override any of: sfh_model, do_AGN, do_Radio, do_Xray,
@@ -1197,6 +1354,9 @@ method_uplims = 'chi2'
 #                'sfh.tau_star' : ([6., 11.], True),
 #            }),
 #   ]
+#
+# 'aux_data' and 'loglikelihood' cannot be set per variant: the data and the
+# likelihood are the same for all the variants of a source.
 models = []
 """,
 }
@@ -1440,7 +1600,7 @@ sampling_kw = {{}}
 # When None (the default) galapy uses its built-in Gaussian log-likelihood,
 # i.e. galapy.sampling.Run.loglikelihood.
 #
-# To use your own, set this to a callable with the signature
+# To use your own, REPLACE the None below with a callable with the signature
 #
 #   def my_loglikelihood ( par, state, **kwargs ) :
 #       ...
@@ -1452,7 +1612,8 @@ sampling_kw = {{}}
 # - state  : the galapy.sampling.Run.PipelineState of the run, giving access to
 #            state.handler (parameter handler), state.model (the galaxy model),
 #            state.noise (the noise model, or None) and state.data (the
-#            Observation being fitted)
+#            Observation being fitted, with the 'aux_data' of the object in
+#            state.data.aux)
 # - kwargs : extra keyword arguments forwarded by the sampler (currently
 #            'method_uplims'); always accept **kwargs
 #
@@ -1465,19 +1626,21 @@ sampling_kw = {{}}
 # reference, so it has to live in a module the workers can import. Define it in
 # a separate .py file that is installed or reachable through PYTHONPATH and
 # import it here; lambdas, nested functions, and functions defined directly in
-# this parameter file will NOT work in parallel. Binding per-object data with
-# functools.partial HERE is fine instead: a partial is pickled by value, so
-# only the wrapped function needs to be importable.
+# this parameter file will NOT work in parallel.
 #
-# NOTE: this is a run-wide setting. It cannot be overridden per entry of the
-# 'models' list, because evidences computed with different likelihoods are not
-# comparable and their ratio is not a Bayes factor about the models.
+# Per-object data (measurements and their errors) belong in 'aux_data', in the
+# observation block above: they are then split per source in catalogue runs
+# and saved with the results. functools.partial can still bind fixed settings
+# of the function, but the bound values are not recorded in the results files.
 #
-# Example (photometry + external stellar-mass estimate for this object):
-#   from functools import partial
+# NOTE: there is one likelihood per parameter file. It cannot be overridden
+# per entry of the 'models' list: evidences computed with different
+# likelihoods do not form a Bayes factor about the models.
+#
+# Example (photometry + an external stellar-mass estimate, read from
+# state.data.aux['logmstar'] and state.data.aux['logmstar_err']):
 #   from my_likelihoods import mstar_loglikelihood
-#   loglikelihood = partial( mstar_loglikelihood,
-#                            logmstar_obs = 10.65, logmstar_err = 0.15 )
+#   loglikelihood = mstar_loglikelihood
 #
 # See the "Custom likelihood" how-to in the documentation for a complete,
 # copy-pasteable template.

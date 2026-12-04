@@ -156,6 +156,18 @@ The three possible methods are:
    the combination of logarithm and error function is particularly risky in computational terms.
    Specifically, it tends to hit the numerical limit of floating point numbers representation accuracy really fast, leading to undefined behaviour.
 
+Finally, the optional ``aux_data`` hyperparameter (default ``= None``) carries data of the object
+beyond photometry, for a custom likelihood to use (see ``loglikelihood`` in :ref:`sampling_and_output`):
+
+.. code-block:: python
+
+   aux_data = { 'logmstar' : 10.65, 'logmstar_err' : 0.15 }
+
+It is a dictionary mapping names (letters, digits and underscores) to numbers, booleans, strings or
+arrays of numbers or booleans, with ``numpy.nan`` flagging a missing value. The values are stored with
+the observation in the results files, and the likelihood reads them as ``state.data.aux['logmstar']``.
+The built-in likelihood ignores them. See :ref:`custom_likelihood_aux` for the details.
+
 .. _define_model:
 
 Define the physics of the galaxy model
@@ -466,21 +478,22 @@ The parameters to set are the following:
 
 5. ``loglikelihood`` (default ``= None``) replaces the log-likelihood used to score the models.
    ``None`` selects GalaPy's built-in Gaussian likelihood, :py:func:`galapy.sampling.Run.loglikelihood`.
-   To use your own, assign a callable with signature ``(par, state, **kwargs)`` returning a scalar,
-   defined in an importable module and imported here:
+   To use your own, replace ``None`` with a callable with signature ``(par, state, **kwargs)``
+   returning a scalar, defined in an importable module and imported here:
 
    .. code-block:: python
 
-      from functools import partial
       from my_likelihoods import mstar_loglikelihood
 
-      loglikelihood = partial( mstar_loglikelihood,
-                               logmstar_obs = 10.65, logmstar_err = 0.15 )
+      loglikelihood = mstar_loglikelihood
 
+   Per-object data the function needs (here, an external stellar-mass estimate) are given with
+   ``aux_data`` in the observation block (see :ref:`import_obs_data`) and read by the function as
+   ``state.data.aux``.
    This is an advanced feature that changes the statistical meaning of the run, and it comes with
    requirements the custom function has to satisfy (returning ``-numpy.inf`` on rejected parameters,
    being importable by the worker processes in parallel runs, ...).
-   It is a run-wide setting and cannot be overridden per entry of the ``models`` list.
+   There is one likelihood per parameter file: it cannot be overridden per entry of the ``models`` list.
    See :ref:`custom_likelihood` for the full contract, a copy-pasteable template and the
    implications for model comparison.
 
@@ -563,6 +576,15 @@ The flux variables change from 1-D to 2-D:
       errors = _data['errors']         # shape (N, M)
       uplims = _data['uplims']         # shape (N, M), dtype bool
 
+The optional ``aux_data`` (data for a custom likelihood, see :ref:`custom_likelihood_aux`) follows
+the same logic: every value holds one entry per source along its first axis, in the order of the
+rows of ``fluxes``, and each source receives its own entry:
+
+.. code-block:: python
+
+   aux_data = { 'logmstar'     : _data['logmstar'],       # shape (N,)
+                'logmstar_err' : _data['logmstar_err'] }  # shape (N,)
+
 **Model variants**
 
 The ``models`` list is optional.
@@ -573,6 +595,9 @@ from the shared blocks: ``sfh_model``, ``do_AGN``, ``do_Radio``, ``do_Xray``,
 If ``galaxy_parameters`` appears in a variant dictionary, it is merged *on top* of the
 shared ``galaxy_parameters`` block; parameters not mentioned in the variant retain their
 shared values.
+``loglikelihood`` and ``aux_data`` cannot appear in a variant (a :class:`ValueError` is raised):
+the data and the likelihood are the same for all the variants of a source, so that their evidences
+can be compared (see :ref:`custom_likelihood`).
 
 GalaPy launches one independent fit per ``(source, variant)`` pair (``N x K`` jobs in
 total) distributed across CPUs exactly as for a single-source multi-processing run.

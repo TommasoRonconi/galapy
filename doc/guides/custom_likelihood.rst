@@ -58,8 +58,9 @@ where
    * ``state.model`` — the :class:`galapy.Galaxy.PhotoGXY` galaxy model;
    * ``state.noise`` — the noise model, or ``None`` if the run has none;
    * ``state.data`` — the :class:`galapy.sampling.Observation.Observation`
-     being fitted, with the ``fluxes``, ``errors`` and ``uplims`` arrays and
-     the photometric system ``pms``.
+     being fitted, with the ``fluxes``, ``errors`` and ``uplims`` arrays, the
+     photometric system ``pms``, and the dictionary ``aux`` of auxiliary data
+     of the object (see :ref:`custom_likelihood_aux`).
 
 ``**kwargs``
    Extra keyword arguments forwarded by the sampler through ``logl_kw``.
@@ -84,6 +85,47 @@ Points 2–4 are not optional bookkeeping: a likelihood that raises, or that
 returns ``nan``, will either abort a run hours into it or silently corrupt the
 posterior.
 
+.. _custom_likelihood_aux:
+
+Per-object data: ``aux_data``
+-----------------------------
+
+A likelihood often needs numbers that belong to the object being fitted —
+an external measurement and its error, a flag, a redshift-dependent
+calibration. These are part of the **dataset**, exactly like the fluxes, and
+are given in the observation block of the parameter file through the
+``aux_data`` hyperparameter:
+
+.. code-block:: python
+
+   aux_data = { 'logmstar' : 10.65, 'logmstar_err' : 0.15 }
+
+The likelihood reads them as ``state.data.aux['logmstar']``. They are stored
+with the observation in the results files (full and lightweight), so every
+fit keeps a record of the data it used, and
+:func:`~galapy.sampling.Results.Results.get_observation` gives them back:
+
+.. code-block:: python
+
+   >>> res.get_observation().aux
+   {'logmstar': 10.65, 'logmstar_err': 0.15}
+
+``aux_data`` is a dictionary whose keys are names made of letters, digits and
+underscores (valid Python identifiers) and whose values are numbers, booleans,
+strings, or arrays of numbers or booleans. Anything else is rejected when the
+parameter file is read. Use ``numpy.nan`` to flag a missing value, and let the
+likelihood skip the corresponding term (see the example below).
+
+.. note::
+
+   Arrays are stored as given. Unlike the fluxes, they are **not** re-ordered
+   to the order of the photometric system, which sorts the bands by
+   wavelength: a per-band array (e.g. a covariance matrix) must already follow
+   the order of ``state.data.pms.keys``.
+
+The built-in likelihood ignores ``aux_data``: providing it without a custom
+likelihood triggers a warning.
+
 A complete example: adding a stellar-mass constraint
 ----------------------------------------------------
 
@@ -100,9 +142,8 @@ There is no need to re-implement the photometric part: the built-in
 the same contract, so the custom likelihood can simply call it and add the new
 term. This automatically inherits all of the mandatory handling above, plus
 the treatment of upper limits and of the noise model. The measured values are
-*arguments* of the function, so that the same module can serve any number of
-objects — each parameter file binds its own numbers, as shown in the next
-section:
+read from ``state.data.aux``, so the same function serves any number of
+objects, each with its own ``aux_data``:
 
 .. code-block:: python
 
@@ -110,13 +151,13 @@ section:
    import numpy
    from galapy.sampling.Run import loglikelihood as photometric_loglikelihood
 
-   def mstar_loglikelihood ( par, state, logmstar_obs, logmstar_err, **kwargs ) :
+   def mstar_loglikelihood ( par, state, **kwargs ) :
        """Built-in photometric likelihood + external stellar-mass constraint,
        Gaussian in log10( Mstar ).
 
-       logmstar_obs, logmstar_err : the external estimate, log10( Mstar/Msun )
-       and its 1-sigma uncertainty in dex; bound per object in the parameter
-       file with functools.partial.
+       Reads state.data.aux['logmstar'] and state.data.aux['logmstar_err'],
+       the external estimate of log10( Mstar/Msun ) and its 1-sigma
+       uncertainty in dex; a NaN estimate means no constraint.
        """
 
        # 1. photometric term: the built-in Gaussian likelihood. It sets the
@@ -127,15 +168,23 @@ section:
        if not numpy.isfinite( llike ) :
            return -numpy.inf
 
-       # 2. stellar-mass term: the call above has already set the proposed
-       #    parameters on the model, so it can be queried directly.
-       with numpy.errstate( all = 'ignore' ) :
-           logM = numpy.log10( state.model.sfh.Mstar( state.model.age ) )
-           chi  = ( logM - logmstar_obs ) / logmstar_err
-           llike += -0.5 * chi * chi
+       # 2. stellar-mass term, skipped when the object has no estimate. The
+       #    call above has already set the proposed parameters on the model,
+       #    so it can be queried directly.
+       logmstar_obs = state.data.aux['logmstar']
+       logmstar_err = state.data.aux['logmstar_err']
+       if numpy.isfinite( logmstar_obs ) :
+           with numpy.errstate( all = 'ignore' ) :
+               logM = numpy.log10( state.model.sfh.Mstar( state.model.age ) )
+               chi  = ( logM - logmstar_obs ) / logmstar_err
+               llike += -0.5 * chi * chi
 
        # 3. never return a non-finite value other than -inf
        return llike if numpy.isfinite( llike ) else -numpy.inf
+
+The external estimate must be **independent** of the photometry being fitted.
+A stellar mass derived from an SED fit to the same bands counts the same data
+twice: the posterior becomes over-confident and the evidence is inflated.
 
 The same composition pattern works for any external constraint that can be
 written as a function of the model state — any quantity reachable from
@@ -173,11 +222,6 @@ read, but it cannot detect every possibility, so the rule to follow is simply:
 put the likelihood in a normal ``.py`` module that is either installed or
 reachable through ``PYTHONPATH``, and import it in the parameter file.
 
-A :func:`functools.partial` is the exception that makes per-object data easy:
-it is pickled by value, so a partial built *anywhere* — including the
-parameter file — works, as long as the function it wraps is importable (the
-checks above are applied to the wrapped function).
-
 Since ``PYTHONPATH`` is inherited by spawned workers, the simplest working
 setup is
 
@@ -196,47 +240,74 @@ you will find
 
    loglikelihood = None
 
-``None`` selects the built-in Gaussian likelihood. To use your own, import it,
-bind the per-object data, and assign the result:
+``None`` selects the built-in Gaussian likelihood. To use your own, import it
+and **replace** that line (the parameter file is executed top to bottom, so a
+``loglikelihood`` set anywhere above it would be overwritten):
 
 .. code-block:: python
 
-   from functools import partial
    from my_likelihoods import mstar_loglikelihood
 
-   loglikelihood = partial( mstar_loglikelihood,
-                            logmstar_obs = 10.65, logmstar_err = 0.15 )
+   loglikelihood = mstar_loglikelihood
 
-Assign a callable — do **not** call it. Binding the data with
-:func:`functools.partial` *in the parameter file* is safe, in parallel runs
-too: unlike a function, a partial is pickled **by value** — it stores a
-reference to the wrapped function plus the bound arguments — so the only thing
-the workers need to import is ``my_likelihoods`` itself. This is what makes
-one likelihood module reusable: to fit four objects with known stellar masses,
-write four parameter files binding four different measurements to the same
-function.
+Assign the function — do **not** call it. The object's data go in
+``aux_data``, in the observation block of the same file:
 
-Forgetting to bind the data is caught early: the bare ``mstar_loglikelihood``
-cannot be called with ``(par, state)`` alone, so galapy raises a
-:class:`TypeError` when the parameter file is read, before any sampling
-starts.
+.. code-block:: python
 
-For a likelihood with no per-object data, assign the function itself; fixed
-quantities can equally well live as module-level constants or default argument
-values in your own module.
+   aux_data = { 'logmstar' : 10.65, 'logmstar_err' : 0.15 }
+
+A :func:`functools.partial` of an importable function is also accepted (it is
+pickled by value, so it works in parallel runs too) and is convenient to fix
+*settings* of the function, e.g. the number of degrees of freedom of a
+Student-t. Do not use it for per-object data: the values it binds are not
+recorded in the results files, and in a catalogue run the same values would
+apply to every source.
+
+Catalogue runs
+--------------
+
+In a catalogue parameter file (``galapy-genparams --catalogue``) every value
+of ``aux_data`` holds **one entry per source** along its first axis, in the
+order of the rows of ``fluxes``:
+
+.. code-block:: python
+
+   _data  = numpy.load( 'survey.npz' )
+   fluxes = _data['fluxes']            # shape (N, M)
+   ...
+   aux_data = { 'logmstar'     : _data['logmstar'],       # shape (N,)
+                'logmstar_err' : _data['logmstar_err'] }
+
+Each source's likelihood then reads its own scalar from ``state.data.aux``.
+Build ``aux_data`` from the same table as the fluxes (and ``run_id``), so that
+rows cannot get out of step: galapy checks the length, not the order. Values
+are taken by position, also from a :mod:`pandas` column. Sources without a
+measurement get ``numpy.nan``.
+
+When some sources carry the extra constraint and others do not, their fits use
+different data: their evidences, best-fit log-likelihoods and goodness-of-fit
+statistics should not be ranked against each other.
 
 What galapy checks for you
 --------------------------
 
-When the parameter file is read, the value of ``loglikelihood`` is validated
-once in the main process, so that mistakes surface immediately instead of
-thousands of likelihood evaluations later:
+When the parameter file is read, in the main process, so that mistakes
+surface immediately instead of thousands of likelihood evaluations later:
 
-* a :class:`TypeError` is raised if the value is neither ``None`` nor a
+* a :class:`TypeError` is raised if ``loglikelihood`` is neither ``None`` nor a
   callable, or if it cannot be called as ``loglikelihood(par, state)``;
 * a warning is emitted if it does not accept ``**kwargs``;
 * a warning is emitted if it looks unpicklable (lambda, closure, or defined in
-  the parameter file itself).
+  the parameter file itself);
+* ``aux_data`` is checked: names, types of the values and, in a catalogue
+  run, one entry per source.
+
+Before sampling each object, a custom likelihood is evaluated once at the
+centre of the prior: if it raises — e.g. because it reads an ``aux_data``
+entry that the parameter file does not provide — the run stops with an error
+naming the likelihood and the object, instead of failing inside the sampler's
+worker processes.
 
 Everything else — returning a scalar, returning ``-inf`` on rejection,
 suppressing floating-point errors — is up to you.
@@ -244,9 +315,10 @@ suppressing floating-point errors — is up to you.
 Custom likelihoods and model comparison
 ---------------------------------------
 
-``loglikelihood`` is a **run-wide** setting. It cannot be overridden per entry
-of the ``models`` list of a catalogue parameter file, and attempting to do so
-raises a :class:`ValueError`.
+There is **one likelihood per parameter file**. ``loglikelihood`` (and
+``aux_data``) cannot be overridden per entry of the ``models`` list of a
+catalogue parameter file, and attempting to do so raises a
+:class:`ValueError`.
 
 The reason is that the point of running several model variants on the same
 source is to compare their evidences,
@@ -255,24 +327,18 @@ source is to compare their evidences,
 
    Z_k = \int \mathcal{L}_k(\theta)\, \pi_k(\theta)\, \mathrm{d}\theta ,
 
-through the Bayes factor :math:`B_{12} = Z_1 / Z_2`. That ratio says something
-about the *models* only if :math:`\mathcal{L}` is the same function of the data
-in both runs. The likelihood is the term that carries the data: if one variant
-used a Gaussian and another a Student-t, the ratio would largely reflect which
-of the two distributions assigns more probability mass to the dataset — an
-effect that has nothing to do with the galaxy physics being compared, and one
-that is typically much larger than the difference between the models. Since the
-result would look perfectly reasonable while being meaningless, galapy refuses
-the configuration outright rather than warning about it.
-
-The legitimate uses of a custom likelihood — an external constraint like the
-stellar-mass term above (which is one extra *datum*), a heavier-tailed noise
-distribution, a different treatment of upper limits — are properties of the
-dataset and of your noise assumptions, not of the SED model, and are therefore
-meant to apply uniformly to all variants. If you genuinely
-want to compare two likelihoods on fixed physics, run them from two separate
-parameter files, where nothing invites you to read the ratio as a Bayes factor
-about the models.
+through the Bayes factor :math:`B_{12} = Z_1 / Z_2`. The ratio is a Bayes
+factor only if both likelihoods are normalised probability densities of the
+**same data**, with the same treatment of upper limits and in the same units.
+Runs with and without an external constraint like the stellar-mass term above
+(which is one extra *datum*) fitted different data and are never comparable.
+Two different likelihood functions of the same data — a Gaussian and a
+Student-t, say — can be compared, but then the ratio measures the error models
+as much as the galaxy physics, often by a larger amount than the difference
+between the models. Keeping the likelihood fixed across the variants of a
+parameter file makes the Bayes factor a statement about the models only. If
+you want to compare two likelihoods on fixed physics, run them from two
+separate parameter files.
 
 As a safety net, the results file records which likelihood produced it, as the
 ``module.qualified_name`` string of the callable used (a
@@ -286,13 +352,14 @@ the wrapped function, while the bound values are not recorded):
 
 and :func:`galapy.analysis.model_comparison.bayes_factor` warns when it is
 handed two :class:`~galapy.sampling.Results.Results` objects whose markers
-disagree:
+disagree, or that were fitted to different data (bands, fluxes, errors, upper
+limits or ``aux_data``):
 
 .. code-block:: python
 
    from galapy.analysis.model_comparison import bayes_factor, jeffreys_scale
 
-   log_bf = bayes_factor( res1, res2 )   # warns if the likelihoods differ
+   log_bf = bayes_factor( res1, res2 )   # warns if likelihoods or data differ
    print( jeffreys_scale( log_bf ) )
 
 This catches the cross-parameter-file version of the mistake, which the
