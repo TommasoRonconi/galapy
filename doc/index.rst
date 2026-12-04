@@ -18,6 +18,7 @@
    guides/photometric_fit
    guides/parameter_file
    notebooks/results_analysis
+   guides/model_comparison
    guides/advanced
 
 .. toctree::

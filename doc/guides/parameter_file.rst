@@ -641,6 +641,7 @@ can be compared (see :ref:`custom_likelihood`).
 
 GalaPy launches one independent fit per ``(source, variant)`` pair (``N x K`` jobs in
 total) distributed across CPUs exactly as for a single-source multi-processing run.
+How to compare the variants of a source through their evidences is described in :ref:`model_comparison`.
 
 .. code-block:: python
 

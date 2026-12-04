@@ -199,6 +199,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   guide and the templates document `aux_data` in both modes.
 - Docs: item 10 of the hyperparameter list in the parameter-file guide was
   mis-indented, which made Sphinx warn and break the list.
+- Docs: new guide "Comparing models: evidence and Bayes factors"
+  (`doc/guides/model_comparison.rst`): the evidence and the Bayes factor, when
+  two evidences can be compared, setting up the runs with `models`,
+  `bayes_factor` and `jeffreys_scale`, the uncertainty of the result, a
+  catalogue workflow and the posterior estimators of
+  `galapy.analysis.model_comparison`, which is now also listed in the API
+  reference.
 - Tests: new `tests/Test_Likelihood.py` checks the built-in likelihood
   against an independent reference built on `scipy.stats.norm`, for the
   three `method_uplims` with and without a noise model, its relation to the

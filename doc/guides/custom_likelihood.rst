@@ -367,7 +367,8 @@ limits or ``aux_data``):
    print( jeffreys_scale( log_bf ) )
 
 This catches the cross-parameter-file version of the mistake, which the
-restriction on ``models`` cannot.
+restriction on ``models`` cannot. The general workflow of model comparison is
+described in :ref:`model_comparison`.
 
 Performance
 -----------
