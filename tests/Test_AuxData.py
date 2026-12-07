@@ -576,9 +576,17 @@ class TestBayesFactorData :
 class TestTemplates :
 
     @pytest.mark.parametrize( 'mode', [ 'single', 'catalogue' ] )
-    def test_template_formats_and_compiles ( self, mode ) :
-        text = Run.default_parameter_file.format(
-            'insitu', '', Run._obs_params[ mode ], Run._run_id_params[ mode ] )
+    def test_template_formats_and_compiles ( self, mode, monkeypatch, tmp_path ) :
+        # Generate the file through galapy-genparams itself rather than
+        # formatting the template here, so that the test does not depend on
+        # the number of fields of the template (the AGN branch has more).
+        monkeypatch.chdir( tmp_path )
+        argv = [ 'galapy-genparams', '--name', 'params', '-sfh', 'insitu' ]
+        if mode == 'catalogue' :
+            argv.append( '--catalogue' )
+        monkeypatch.setattr( sys, 'argv', argv )
+        Run._generate_parameter_file()
+        text = ( tmp_path / 'params.py' ).read_text()
         compile( text, f'<{mode} template>', 'exec' )
         assert '\naux_data = None\n' in text
         assert '\nloglikelihood = None\n' in text
