@@ -98,7 +98,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `[6.5, 14.5]` (log L☉) in both `gxy_params_defaults` and the
   `galapy-genparams` template — the same physical range as the former
   `[40, 48]` in erg/s.
-- `requirements.txt`: adds `tqdm` and `pytest`, aligning it with `setup.py`.
+- `requirements.txt`: adds `tqdm` and `pytest`, aligning it with the
+  `dependencies` of `pyproject.toml`, plus `pytest` for the test suite.
 
 ### Fixed
 - `Panchromatic`: the smoothing kernel of the jets and X-ray components is a
