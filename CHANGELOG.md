@@ -135,6 +135,216 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     model with `agn_model = 'Fritz2006'`, since passing
     `gxy_kwargs = {'agn' : ...}` now collides with the `agn` argument that
     `initialize` builds itself.
+
+## [0.6.3] - 2026-12-07
+
+### Added
+- `Results.add_property` takes two new optional arguments, `label` (the
+  LaTeX symbol, without `$`) and `log` (whether to draw the quantity on a
+  log10 axis): a string and a bool for a single function, or dictionaries
+  keyed by name when adding several. They are stored on the `Results` object,
+  saved and reloaded with it (`dump`/`load`, HDF5 and pickle), and used by
+  `corner_derived` as the defaults for the custom quantities, so their
+  `labels`/`log_scale` no longer have to be repeated at every call. The
+  `labels` and `log_scale` arguments of `corner_derived` still take
+  precedence. The lightweight HDF5 output stores no derived quantities, so
+  neither the custom ones nor their settings survive it.
+- New `aux_data` hyperparameter in the observation block of the parameter
+  file: data of the object beyond photometry (e.g. an external stellar-mass
+  estimate and its error) for a custom likelihood to use. It is a dictionary
+  of numbers, booleans, strings or arrays of numbers/booleans, with NaN
+  flagging a missing value; the likelihood reads it as `state.data.aux`. It is
+  stored with the observation (`Observation.aux`) and therefore saved in every
+  results file, full or lightweight, so each fit keeps a record of the data it
+  used. In a catalogue run every value holds one entry per source, in the
+  order of the rows of `fluxes`, and each source receives its own entry (by
+  position, also from a pandas column). This replaces binding per-object data
+  with `functools.partial`, which still works but records nothing and, in a
+  catalogue run, applies the same values to every source. `aux_data` cannot
+  be set per entry of `models`, and providing it with the built-in likelihood,
+  which ignores it, triggers a warning. `Observation`, `initialize` and
+  `PipelineState.initialize` accept it as `aux`/`aux_data`. Results files
+  without auxiliary data stay readable by v0.6.2; galapy 0.6.2 cannot load a
+  file that has them (HDF5 files fail in `load_results` with "unexpected
+  keyword argument 'aux'"; pickled `Results` load, but fail in
+  `get_observation` and in the plots that use it).
+- `galapy-fit` evaluates a custom likelihood once at the centre of the prior
+  before sampling each object, so that a likelihood that raises (e.g. reading
+  an `aux_data` entry the parameter file does not provide) stops the run with
+  an error naming the likelihood and the object, instead of failing inside the
+  sampler's worker processes.
+- `model_comparison.bayes_factor` also compares the data the two runs were
+  fitted to, when given two `Results` objects, and warns if the bands,
+  fluxes, errors, upper limits or auxiliary data differ (NaN equals NaN).
+  Before, two runs of the same likelihood function on different data were
+  compared silently.
+
+### Changed
+- `Results.add_property` now rejects names that would break the object or
+  its files: names used by the `Results` object itself (e.g. `weights`,
+  `size`, `get_mean`) or by its `dump` dictionary (e.g. `derived`), empty
+  names, and names containing `/` (which HDF5 turns into nested groups) or
+  `|` (the separator of the stored-quantities list). Before, such names
+  silently overwrote an attribute or produced a file that could not be
+  reloaded. Names of quantities already stored can still be reused, to
+  recompute them. All arguments are now checked before the per-sample
+  computation starts.
+- The `bayes_factor` warning for runs with different likelihoods no longer
+  says that their evidences are "not comparable": two normalised likelihoods
+  of the same data can be compared, but the ratio then measures the
+  likelihoods as much as the galaxy models. Its docstring and the
+  custom-likelihood guide state the condition (normalised densities of the
+  same data, same treatment of upper limits, same units).
+- The built-in log-likelihood (`Run.loglikelihood`, through
+  `Statistics.gaussian_loglikelihood`) is now normalised: it always includes
+  the terms `-1/2 ln(2 pi sigma^2)` of the detections and, with
+  `method_uplims = 'chi2'`, of the upper limits. Up to v0.6.2 they were
+  included only with a noise model. **Without a noise model, posteriors and
+  best fits are unchanged, but the log-likelihood values and the
+  log-evidence shift by the constant `-K`**, with `K = 1/2 sum ln(2 pi
+  sigma^2)` over detections and upper limits (`'chi2'`, `'S12'`) or over the
+  detections only (`'simple'`), errors in mJy. `K` depends on the flux units
+  and can be tens to hundreds of nats (`K` is about -3.7 nats per band for
+  errors of 0.01 mJy). Do not compare evidences of runs without a noise model made with
+  v0.6.2 or earlier with those of later runs: the likelihood marker in the
+  results file is unchanged, so `bayes_factor` cannot detect the mix. The
+  same applies to custom likelihoods that call the built-in one. With a noise
+  model nothing changes for `'chi2'` and `'S12'` (see Fixed for `'simple'`).
+  Bayes factors between a variant with a noise model and one without, which
+  were off by `K` (e.g. +37 nats in favour of the noise variant for 10 bands
+  with errors of 0.01 mJy), are now correct.
+- `Statistics.chi2_uplim` (the `'S12'` term) returns `-2 sum ln Phi(z)`, with
+  `z = (limit - model) / error`, computed with `scipy.special.log_ndtr`. It
+  no longer includes the factor `sqrt(2 pi) sigma`, and it stays accurate far
+  in the tail, where the old expression lost precision and returned `-inf`
+  for `z` below about -8.3 (a model flux more than 8.3 sigma above the
+  limit).
+- `Statistics.simple_uplim` returns `+inf` for a model flux above the limit,
+  in the chi-square convention of the other terms (it returned `-inf`, and
+  the result came out right only through the final finiteness check), and
+  also rejects NaN model fluxes. New `Statistics.gaussian_deviance` (the
+  normalised term of detections and of `'chi2'` limits); `f_uplims['chi2']`
+  points to it.
+- An invalid `method_uplims` raises `ValueError` listing the valid methods,
+  from `gaussian_loglikelihood` and, in `galapy-fit`, before any job is built
+  (it was a bare `KeyError` inside the workers; the intended message referred
+  to undefined names).
+
+### Fixed
+- `Results` objects pickled by older versions failed in `dump`, and those
+  pickled by v0.6.0 also in `corner_derived`, because they lack attributes
+  added later: the list of stored quantities (v0.6.1) and the likelihood
+  marker (v0.6.2). Unpickling now fills them in with the values `load`
+  already uses for old HDF5 files (the nine default quantities, which v0.6.0
+  always stored, and the built-in likelihood), plus empty plotting metadata.
+- `model_comparison.jeffreys_scale` reported a NaN log Bayes factor as
+  "Decisive evidence in favour of model 2", because NaN fails every threshold
+  comparison and fell into the top category. It now raises `ValueError`.
+- `model_comparison.bayes_factor` returned NaN without warning when either
+  log-evidence was NaN, or when both were infinite with the same sign. It now
+  raises `ValueError` in both cases. When the result is infinite (exactly one
+  infinite log-evidence, or two of opposite sign) it warns that one of the
+  runs has probably failed. Its docstring no longer calls
+  `exp(logz1 - logz2)` the log Bayes factor.
+- Importing galapy from a fresh copy on Python 3.12 or later printed
+  `SyntaxWarning: invalid escape sequence` for eight docstrings with LaTeX
+  markup (`\cdot`, `\mathring`, `\odot`, `\mathrm`) in
+  `CompositeStellarPopulation`, `Galaxy`, `InterStellarMedium`,
+  `StarFormationHistory` and `sampling.Results`. Python will eventually turn
+  these into errors. The docstrings are now raw strings, or the backslash is
+  doubled where a docstring already escaped others; their text is unchanged.
+- A noise model with all its parameters fixed (e.g. `noise_parameters =
+  {'f_cal' : 0.05}`) made the built-in likelihood raise `KeyError: 'noise'`
+  at its first call, in every release since v0.0.3-lw; `Results.get_residuals`,
+  `get_chi2` and `sed_residuals_res` failed the same way. The fixed values
+  are now used.
+- With `method_uplims = 'simple'` and a noise model, the likelihood also
+  included the term `-1/2 ln(2 pi sigma'^2)` of the upper limits, whose
+  errors `'simple'` does not use. The term depends on the parameters: it
+  rewarded small model fluxes in the limit bands and a small `f_cal`, and was
+  unbounded for limits given with zero error. Posteriors and evidences of
+  such runs change.
+- Upper-limit flags given as integers (e.g. `uplims = [0, 0, 1]`; the
+  photometric-fit guide uses `uplims = [0]`) were used as indices, not as a mask: some bands were
+  counted twice and others skipped. `Observation` and `galapy-fit` now accept
+  booleans, or the integers/floats 0 and 1 (converted to booleans), and raise
+  `ValueError` for anything else.
+- The parameter-file template described `'S12'` the wrong way round (a
+  Gaussian centred on the data integrated up to the model flux) and said
+  `'simple'` gives `+infty` for an accepted model; the parameter-file guide
+  called the calibration-error parameter `f_sys` (it is `f_cal`), gave
+  `None` as the default `noise_model` (the generated file uses
+  `'calibration_error'`) and the unnormalised `'S12'` formula. Both are
+  corrected and describe the normalised terms.
+- In a parameter file with several `models`, variants that differed only in
+  settings not encoded in the output names (`noise_model`, `ssp_lib`,
+  `galaxy_parameters`, `noise_parameters`, `noise_kwargs`) got the same
+  `run_id` and overwrote each other's results files. The names now also
+  encode `noise_model` (`Noise...`) and `ssp_lib` (`SSP...`) when they vary,
+  and if two variants would still share a name, the index of the variant in
+  `models` is appended to every variant's suffix (`obj0_m0`, `obj0_m1`, or
+  `obj0_SFHinsitu_m0`, ...). Names are unchanged when only `sfh_model`,
+  `do_AGN`, `do_Radio` or `do_Xray` vary; when `noise_model` or `ssp_lib`
+  also vary, the names gain the corresponding part.
+- `galapy-fit` silently ignored the `cosmo` hyperparameter of the parameter
+  file, in every release since v0.0.3-lw: fits always used the Planck18
+  cosmology (distances, hence fluxes and luminosities, and the
+  age-of-the-Universe cap on `age`). Fits with `cosmo = 'Planck18'`, the
+  value in the generated parameter files, are unaffected; fits with another
+  cosmology were run with Planck18 instead (the results files store the
+  cosmology actually used, so affected runs can be identified). The value is
+  now applied to every job, and an invalid name or dictionary raises
+  `ValueError` before any job is built.
+- `pip install galapy-fit[doc]` could not succeed: the `doc` extra required
+  `jinja>=3.0.0`, but the PyPI package named `jinja` stops at version 1.2.
+  It now requires `jinja2>=3.0.0`, the package Sphinx uses (Read the Docs
+  was not affected: it installs from `doc/requirements.txt`).
+
+### Internal
+- Tests: `tests/Test_Results.py` covers the `label`/`log` arguments of
+  `add_property` (validation, name checks, round-trips in memory, through
+  HDF5 and pickle, objects pickled by older versions) and their use in
+  `corner_derived`, on a new fixture whose samples scatter, since getdist
+  drops parameters without scatter.
+- Tests: new `tests/Test_ModelComparison.py` covers `jeffreys_scale` (every
+  band at its boundaries, the sign, ±inf and NaN, which had no tests before)
+  and the non-finite inputs of `bayes_factor`.
+- Tests: new `tests/Test_AuxData.py` covers `aux_data`: validation and
+  canonical types in `Observation`, round-trips in memory, through HDF5 and
+  through `Results`, the per-source split in `_expand_hyperpar` (model
+  variants, pandas columns by position, string columns, errors), the plumbing
+  through `_catalogue_worker` and `_run`, the likelihood probe, the data check
+  of `bayes_factor`, and that both parameter-file templates still format and
+  compile.
+- Docs: the custom-likelihood guide is rewritten around `aux_data` (new
+  sections on per-object data and on catalogue runs, the stellar-mass example
+  reads `state.data.aux`, the independence of the external datum from the
+  fitted photometry, what can and cannot be compared); the parameter-file
+  guide and the templates document `aux_data` in both modes.
+- Docs: item 10 of the hyperparameter list in the parameter-file guide was
+  mis-indented, which made Sphinx warn and break the list.
+- Docs: new guide "Comparing models: evidence and Bayes factors"
+  (`doc/guides/model_comparison.rst`): the evidence and the Bayes factor, when
+  two evidences can be compared, setting up the runs with `models`,
+  `bayes_factor` and `jeffreys_scale`, the uncertainty of the result, a
+  catalogue workflow and the posterior estimators of
+  `galapy.analysis.model_comparison`, which is now also listed in the API
+  reference.
+- Tests: new `tests/Test_Likelihood.py` checks the built-in likelihood
+  against an independent reference built on `scipy.stats.norm`, for the
+  three `method_uplims` with and without a noise model, its relation to the
+  v0.6.2 formula (shift by `K` without noise, unchanged with noise for
+  `'chi2'`/`'S12'`), fixed noise parameters (likelihood and residuals), the
+  `'S12'` tail, and the validation of `uplims` and `method_uplims`.
+- Tests: `tests/Test_Run.py` covers the unique output names of model
+  variants (noise model, SSP library, variants differing only in
+  `galaxy_parameters` or `noise_parameters`, catalogue and empty `run_id`).
+- Docs: the parameter-file guide and the template warn that keys other than
+  the documented ones are silently ignored in a `models` entry (use separate
+  parameter files with different `output_directory` values for other
+  combinations); the guide documents the naming of variant outputs, and its
+  example of a custom `cosmo` dictionary is now valid Python (it used `=`
+  instead of `:`).
 - CI: the GitHub Actions used by both workflows are updated to the majors that
   run natively on Node 24 — `actions/checkout` and `actions/upload-artifact`
   and `actions/download-artifact` to v7, `actions/setup-python` to v7 and
@@ -147,6 +357,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that the interpreters the wheels are built for are also the ones the tests
   run on. Windows is no longer listed as a commented-out option: WSL is the
   supported route on that platform, and it is covered by the manylinux wheels.
+  On Linux, Python 3.8 and 3.9 are tested on `ubuntu-24.04`: `ubuntu-latest`
+  (Ubuntu 26.04) has no pre-built 3.8/3.9 for `actions/setup-python`.
+- CI: the build workflow can also be started by hand (`workflow_dispatch`),
+  from any branch, to check that wheels and sdist build before a release;
+  manual runs do not publish (the PyPI upload runs on tags only).
+- CI: cibuildwheel stays pinned to v3.4.1, the last series that builds
+  `cp38` wheels. This also keeps CPython 3.15 out: support for it starts with
+  cibuildwheel 4.x, and `h5py`, a runtime dependency, has no `cp315` wheels
+  yet, so installing galapy on 3.15 would mean compiling `h5py` against a
+  system HDF5 anyway.
+- Packaging: `setup.py` no longer repeats metadata that `pyproject.toml`
+  declares statically, which setuptools ignored: the `install_requires` list
+  (the published metadata never required `pytest` or `pybind11` at runtime),
+  the `entry_points` console scripts (`[project.scripts]`) and `name`. It now
+  provides only the `dynamic` fields (`version`, `description`), the package
+  layout and the C++ extensions, so nothing can drift out of step with
+  `pyproject.toml`.
 
 ## [0.6.2] - 2026-08-07
 

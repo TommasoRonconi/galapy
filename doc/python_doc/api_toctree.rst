@@ -64,6 +64,7 @@ Analysis
 
    galapy.analysis.plot
    galapy.analysis.funcs
+   galapy.analysis.model_comparison
    
 Helpers Functions
 -----------------

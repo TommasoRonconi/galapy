@@ -126,17 +126,26 @@ The last hyperparameter to set in this block defines how to treat eventual upper
    method_uplims = 'chi2'
 
 If all the measurements can be treated as detections, this parameter will be ignored.
-Otherwise the user can choose between 3 possible behaviours, which will translate in an additional term to the gaussian likelihood used to sample the parameter space.
+The log-likelihood is the sum of a normalised Gaussian term for each detection :math:`i`,
+
+.. math::
+
+   \ln\mathcal{N}\left[\overline{S}_i\,|\,\overline{S}_i(\theta),\sigma_i\right] =
+   -\frac{1}{2}\left[\frac{\overline{S}_i - \overline{S}_i(\theta)}{\sigma_i}\right]^2
+   -\frac{1}{2}\ln\left(2\pi\sigma_i^2\right)~,
+
+and of a term :math:`\ell_j` for each upper limit :math:`j`, which depends on the method chosen.
 The three possible methods are:
 
-1. ``'chi2'`` (default): non-detections are treated exactly as detections with a large error;
+1. ``'chi2'`` (default): non-detections are treated exactly as detections, with the error given for them:
+   :math:`\ell_j = \ln\mathcal{N}\left[\overline{S}_j\,|\,\overline{S}_j(\theta),\sigma_j\right]`;
 
-2. ``'simple'``: a simple step-wise function setting the log-likelihood to :math:`-\infty` (i.e., zero probability) when the model predicts a flux larger than observed and
-   to zero (i.e., probability equal to one) when the predicted flux is lower than the limit:
+2. ``'simple'``: a step function setting the log-likelihood to :math:`-\infty` (i.e., zero probability) when the model predicts a flux larger than the limit and
+   to zero (i.e., probability equal to one) otherwise; the errors given for the limits are not used:
 
    .. math::
 
-      f\left[\overline{S}_j, \overline{S}_j(\theta),\sigma_j\right] = \left\{
+      \ell_j = \left\{
       \begin{aligned}
       &\ \text{-}\infty & \overline{S}_j(\theta) > \overline{S}_j\\
       &\\
@@ -144,17 +153,47 @@ The three possible methods are:
       \end{aligned}
       \right.
 
-3. ``'S12'``: Sawicki (2012) proposes a modification of the :math:`\chi^2` that consists of the integral of the probability of some observation up to the given proposed model.
-   If the errors on data are Gaussian, this integral provides the following analytical expression for the corresponding log-likelihood:
+3. ``'S12'``: following Sawicki (2012), the probability that a measurement with Gaussian error :math:`\sigma_j`, centred on the model flux, falls below the limit:
 
    .. math::
 
-      f\left[\overline{S}_j, \overline{S}_j(\theta),\sigma_j\right] =
-      -2 \ln \left\{\sqrt{\frac{\pi}{2}} \sigma_j \left[1 + \text{erf}\left(\frac{\overline{S}_j - \overline{S}_j(\theta)}{\sqrt{2}\sigma_j}\right)\right]\right\}~.
+      \ell_j = \ln\int_{-\infty}^{\overline{S}_j} \mathcal{N}\left[S\,|\,\overline{S}_j(\theta),\sigma_j\right]\,\text{d}S
+      = \ln\Phi\left[\frac{\overline{S}_j - \overline{S}_j(\theta)}{\sigma_j}\right]
+      = \ln\left\{\frac{1}{2}\left[1 + \text{erf}\left(\frac{\overline{S}_j - \overline{S}_j(\theta)}{\sqrt{2}\sigma_j}\right)\right]\right\}~,
 
-   Even though it can be argued that using the expression above is the most formally correct way of accounting for upper limits when errors are Gaussian,
-   the combination of logarithm and error function is particularly risky in computational terms.
-   Specifically, it tends to hit the numerical limit of floating point numbers representation accuracy really fast, leading to undefined behaviour.
+   where :math:`\Phi` is the cumulative distribution function of the standard normal distribution.
+   GalaPy computes :math:`\ln\Phi` with ``scipy.special.log_ndtr``, which stays accurate far in the tail,
+   where the logarithm of the expression with the error function loses precision and eventually returns :math:`-\infty`.
+
+All the terms are normalised, so the likelihood is a probability density of the data and its evidence can be compared
+with that of another run on the same data, in the same units, as long as the upper limits enter in the same way:
+with ``'chi2'`` as densities (units of 1/flux), with ``'simple'`` and ``'S12'`` as probabilities.
+Evidences obtained with ``'chi2'`` are therefore not comparable with those obtained with the other two methods,
+while ``'simple'`` and ``'S12'`` can be compared with each other.
+
+.. versionchanged:: 0.6.3
+
+   The terms :math:`-\frac{1}{2}\ln(2\pi\sigma^2)` are always included, for the detections and,
+   with ``'chi2'``, for the upper limits.
+   Up to v0.6.2 they were included only with a noise model (``noise_model``, below), and then for all the bands,
+   also for the upper limits with ``'simple'``, whose errors this method does not use.
+   Without a noise model, posteriors are unchanged, but log-likelihood values and log-evidences
+   differ from those of v0.6.2 and earlier by a constant: do not compare evidences of runs made with v0.6.2 or earlier
+   with those of later runs.
+   With a noise model nothing changes, except with ``'simple'`` and upper limits, where the extra terms
+   depended on the parameters and biased the posterior.
+
+Finally, the optional ``aux_data`` hyperparameter (default ``= None``) carries data of the object
+beyond photometry, for a custom likelihood to use (see ``loglikelihood`` in :ref:`sampling_and_output`):
+
+.. code-block:: python
+
+   aux_data = { 'logmstar' : 10.65, 'logmstar_err' : 0.15 }
+
+It is a dictionary mapping names (letters, digits and underscores) to numbers, booleans, strings or
+arrays of numbers or booleans, with ``numpy.nan`` flagging a missing value. The values are stored with
+the observation in the results files, and the likelihood reads them as ``state.data.aux['logmstar']``.
+The built-in likelihood ignores them. See :ref:`custom_likelihood_aux` for the details.
 
 .. _define_model:
 
@@ -173,12 +212,14 @@ Nonetheless, the user should set these values according to the needs of the exam
    .. code-block:: python
       
       cosmo = {
-          'redshift' = [ ... ], # the redshift grid of chosen size N
-	  'luminosity_distance' = [ ... ], # luminosity distance values defined on the N-size redshift grid
-	  'age' = [ ... ] # age of the Universe values defined on the N-size redshift grid 
+          'redshift'            : [ ... ], # the redshift grid of chosen size N
+          'luminosity_distance' : [ ... ], # luminosity distance [Mpc] on the N-size redshift grid
+          'age'                 : [ ... ], # age of the Universe [yr] on the N-size redshift grid
       }
 
    The values provided will be linearly interpolated within the provided redshift grid and linearly extrapolated from the extremes outside of the redshift grid.
+   Luminosity distances are in Mpc and ages in years.
+   The same cosmology is used for all the sources and model variants of a parameter file (it cannot be set per entry of ``models``).
 
 2. ``sfh_model`` (default ``= 'insitu'``) the star-formation history model of choice. The available parameterised models are listed below:
 
@@ -272,18 +313,21 @@ Nonetheless, the user should set these values according to the needs of the exam
       speed up the computation. The wavelength grid is defined by the SSP library chosen, sub-sampling it means to have a lower resolution on all the quantities derived from the fit.
       In particular, it will directly result in an under-estimation of the energy balanced between attenuated and re-radiated flux. The safest choice is to avoid any sub-sampling.
 
-8. ``noise_model`` (default ``= None``), choose a model for treatment of noise. Currently available models are:
+8. ``noise_model`` (default ``= 'calibration_error'`` in the generated parameter file), choose a model for treatment of noise. Currently available models are:
 
-   * ``'calibration_error'``: adds a systematic unknown source of error to the measurement depending on a single additional **nuissance** parameter ``f_sys``, modifying the measured uncertainties as
-     :math:`\tilde{\sigma}_i^2(\theta, f_\text{sys}) = \sigma_i^2 + f_\text{sys}^2 \bar{S}_i^2(\theta)`, consistently, the log-likelihood takes on the form
+   * ``'calibration_error'``: adds a systematic unknown source of error to the measurement depending on a single additional **nuisance** parameter ``f_cal``, modifying the measured uncertainties as
+     :math:`\tilde{\sigma}_i^2(\theta, f_\text{cal}) = \sigma_i^2 + f_\text{cal}^2 \bar{S}_i^2(\theta)`.
+     These errors replace :math:`\sigma_i` in every term of the log-likelihood (see ``method_uplims`` in :ref:`import_obs_data`); for the detections it takes on the form
 
      .. math::
 
-	\ln\mathcal{L}(\bar{S}| \theta, f_\text{sys} ) \equiv - \dfrac{1}{2}\sum_i\biggl\{\dfrac{[\bar{S}_i - \bar{S}_i(\theta)]^2}{\tilde{\sigma}_i^2(\theta, f_\text{sys})} + \ln\bigl[2\pi \tilde{\sigma}_i^2(\theta, f_\text{sys})\bigr]\biggr\}
+	\ln\mathcal{L}(\bar{S}| \theta, f_\text{cal} ) \equiv - \dfrac{1}{2}\sum_i\biggl\{\dfrac{[\bar{S}_i - \bar{S}_i(\theta)]^2}{\tilde{\sigma}_i^2(\theta, f_\text{cal})} + \ln\bigl[2\pi \tilde{\sigma}_i^2(\theta, f_\text{cal})\bigr]\biggr\}
 
      where :math:`\bar{S}_i` is the i-th measured flux and :math:`\bar{S}_i(\theta)` the model prediction for the i-th measured flux
      (see presentation paper for further details, some information on this can also be found in the
      `emcee online documentation <https://emcee.readthedocs.io/en/stable/tutorials/line/#maximum-likelihood-estimation>`_).
+     Since :math:`\tilde{\sigma}_i` depends on the parameters, the logarithmic term is what prevents :math:`f_\text{cal}` from growing without bound.
+     ``f_cal`` can also be fixed (``noise_parameters = {'f_cal' : 0.05}``).
 
    * ``None``: no-particular action is performed to model eventual systematics in the error measurements,
      it is assumed that all the sources of uncertainty have been already accounted for when estimating errors on the observed fluxes.
@@ -353,7 +397,7 @@ Sampling and output format choices
 This last section allows to choose a sampler, regulates its behaviour and the choices for the output format.
 The parameters to set are the following:
 
-1. ``sampler`` (default ``= 'emcee'``) choose between
+1. ``sampler`` (default ``= 'dynesty'``) choose between
 
    * `Emcee sampler <https://emcee.readthedocs.io>`_ provides an implementation of the Markov-Chain Monte Carlo (MCMC) technique.
      Specifically, it implements an ensemble sampler with affine invariance `Goodman & Weare, 2010 <https://ui.adsabs.harvard.edu/abs/2010CAMCS...5...65G/abstract>`_ that,
@@ -466,21 +510,22 @@ The parameters to set are the following:
 
 5. ``loglikelihood`` (default ``= None``) replaces the log-likelihood used to score the models.
    ``None`` selects GalaPy's built-in Gaussian likelihood, :py:func:`galapy.sampling.Run.loglikelihood`.
-   To use your own, assign a callable with signature ``(par, state, **kwargs)`` returning a scalar,
-   defined in an importable module and imported here:
+   To use your own, replace ``None`` with a callable with signature ``(par, state, **kwargs)``
+   returning a scalar, defined in an importable module and imported here:
 
    .. code-block:: python
 
-      from functools import partial
       from my_likelihoods import mstar_loglikelihood
 
-      loglikelihood = partial( mstar_loglikelihood,
-                               logmstar_obs = 10.65, logmstar_err = 0.15 )
+      loglikelihood = mstar_loglikelihood
 
+   Per-object data the function needs (here, an external stellar-mass estimate) are given with
+   ``aux_data`` in the observation block (see :ref:`import_obs_data`) and read by the function as
+   ``state.data.aux``.
    This is an advanced feature that changes the statistical meaning of the run, and it comes with
    requirements the custom function has to satisfy (returning ``-numpy.inf`` on rejected parameters,
    being importable by the worker processes in parallel runs, ...).
-   It is a run-wide setting and cannot be overridden per entry of the ``models`` list.
+   There is one likelihood per parameter file: it cannot be overridden per entry of the ``models`` list.
    See :ref:`custom_likelihood` for the full contract, a copy-pasteable template and the
    implications for model comparison.
 
@@ -514,7 +559,7 @@ The parameters to set are the following:
       The amount of information stored by choosing ``store_method = 'pickle'`` is equivalent to the combination ``store_method = 'hdf5'`` and ``store_lightweight = False``)
 
 10. ``pickle_raw`` (default ``= False``) whether to pickle the sampler raw results, no analysis on the outputs is done, these data are not sufficient to reproduce the models used.
-   (might be useful for analyzing the run statistics).
+    (might be useful for analyzing the run statistics).
 
 11. ``pickle_sampler`` (default ``= False``) whether to pickle the sampler at the end-of-run state. It is necessary to set this hyperparameter to ``True`` if the user wants to restart the run.
 
@@ -563,6 +608,15 @@ The flux variables change from 1-D to 2-D:
       errors = _data['errors']         # shape (N, M)
       uplims = _data['uplims']         # shape (N, M), dtype bool
 
+The optional ``aux_data`` (data for a custom likelihood, see :ref:`custom_likelihood_aux`) follows
+the same logic: every value holds one entry per source along its first axis, in the order of the
+rows of ``fluxes``, and each source receives its own entry:
+
+.. code-block:: python
+
+   aux_data = { 'logmstar'     : _data['logmstar'],       # shape (N,)
+                'logmstar_err' : _data['logmstar_err'] }  # shape (N,)
+
 **Model variants**
 
 The ``models`` list is optional.
@@ -573,9 +627,21 @@ from the shared blocks: ``sfh_model``, ``do_AGN``, ``do_Radio``, ``do_Xray``,
 If ``galaxy_parameters`` appears in a variant dictionary, it is merged *on top* of the
 shared ``galaxy_parameters`` block; parameters not mentioned in the variant retain their
 shared values.
+``loglikelihood`` and ``aux_data`` cannot appear in a variant (a :class:`ValueError` is raised):
+the data and the likelihood are the same for all the variants of a source, so that their evidences
+can be compared (see :ref:`custom_likelihood`).
+
+.. warning::
+
+   Only the keys listed above are honoured in a variant dictionary: any other key
+   (e.g. ``method_uplims``, ``lstep``, ``cosmo``, ``bands``) is **silently ignored**, and the
+   value of the shared block is used. Not every combination of settings can therefore be
+   expressed as variants of one parameter file. For those, write separate parameter files and
+   give them different ``output_directory`` values, so that their results cannot overwrite each other.
 
 GalaPy launches one independent fit per ``(source, variant)`` pair (``N x K`` jobs in
 total) distributed across CPUs exactly as for a single-source multi-processing run.
+How to compare the variants of a source through their evidences is described in :ref:`model_comparison`.
 
 .. code-block:: python
 
@@ -610,9 +676,15 @@ When ``models`` is left empty or absent, a single model is applied to all source
 .. note::
 
    When ``K > 1`` model variants are specified, output filenames receive an
-   auto-generated suffix encoding the varying keys.
+   auto-generated suffix encoding the keys that vary across the variants:
+   ``sfh_model`` (``SFH``), ``do_AGN`` (``AGN``), ``do_Radio`` (``Radio``), ``do_Xray`` (``Xray``),
+   ``noise_model`` (``Noise``) and ``ssp_lib`` (``SSP``).
    For example, with the AGN example above, results for source ``src_A`` are written
    to files prefixed ``src_A_AGNFalse`` and ``src_A_AGNTrue``.
+   If two variants would still get the same name, because they differ only in settings that the
+   suffix does not encode (e.g. ``galaxy_parameters`` or ``noise_parameters``), the index of the
+   variant in ``models`` is appended to the suffix of every variant: ``src_A_SFHinsitu_m0``,
+   ``src_A_SFHinsitu_m1``, ..., or ``src_A_m0``, ``src_A_m1``, ... when none of the keys above varies.
 
 **Source identifiers**
 

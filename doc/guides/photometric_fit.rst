@@ -136,6 +136,8 @@ In brief:
 
 * ``fluxes``, ``errors``, and ``uplims`` become 2-D array-likes of shape ``(N, M)``,
   where ``N`` is the number of sources and ``M`` the number of photometric bands.
+  The optional ``aux_data`` of a custom likelihood likewise holds one entry per
+  source, in the order of the rows of ``fluxes``.
 
 * An optional ``models`` list of ``K`` dictionaries enables testing different physical
   configurations on every source (e.g. different SFH topologies, AGN on/off).

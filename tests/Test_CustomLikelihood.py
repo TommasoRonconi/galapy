@@ -9,15 +9,16 @@ Covers:
 - Run._resolve_loglikelihood: None -> built-in, TypeError on non-callable or
   wrong signature, warnings on missing **kwargs and on unpicklable callables
   (lambda, closure, parameter-file namespace); functools.partial with bound
-  per-object data accepted cleanly, unbound required data rejected, and the
+  arguments accepted cleanly, unbound required arguments rejected, and the
   picklability checks see through partial wrappers
 - Run.loglikelihood_name: provenance marker for functions and callable
   instances (stable, no memory address), partial wrappers unwrapped,
   consistency with the literal stored in Results._default_loglikelihood_name
 - PipelineState: carries the resolved likelihood; validation at construction;
   Run.logprob dispatches to the custom likelihood while keeping the prior gate
-- Run._expand_hyperpar: run-wide propagation to jobs, absent attribute ->
-  None, validation in the main process, per-variant override -> ValueError
+- Run._expand_hyperpar: one likelihood per parameter file propagated to all
+  jobs, absent attribute -> None, validation in the main process,
+  per-variant override -> ValueError
 - Run._nautilus_loglikelihood: adapter restores the positional
   ``(par, state, **kwargs)`` contract under nautilus' functools.partial
   wrapping, is picklable, and matches the built-in likelihood exactly
@@ -103,9 +104,8 @@ def loglikelihood_wrong_signature ( par ) :
 
 def loglikelihood_needing_data ( par, state, logmstar_obs, logmstar_err,
                                  **kwargs ) :
-    """Valid likelihood requiring per-object data, to be bound with
-    functools.partial in the parameter file (the pattern documented in the
-    custom-likelihood guide)."""
+    """Valid likelihood requiring extra arguments, to be bound with
+    functools.partial in the parameter file."""
     return 0.
 
 
@@ -213,7 +213,7 @@ class TestResolveLoglikelihood :
         assert len( record ) == 0
 
     def test_partial_bound_data_accepted_without_warnings ( self ) :
-        # the documented per-object pattern: data bound in the parameter file
+        # arguments bound with functools.partial in the parameter file
         bound = functools.partial( loglikelihood_needing_data,
                                    logmstar_obs = 10.65,
                                    logmstar_err = 0.15 )

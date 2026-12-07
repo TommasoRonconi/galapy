@@ -27,7 +27,7 @@ def _recursive_list_ssp_libs ( root, pathline = [],
     return;
 
 def print_ssp_libs () :
-    """Print on screen a list of the available SSP libraries.
+    r"""Print on screen a list of the available SSP libraries.
     
     This has the only purpose of listing the possible choices.
 
