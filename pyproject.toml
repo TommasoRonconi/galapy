@@ -52,7 +52,7 @@ test = ["pytest"]
 doc = [
     "sphinx",
     "sphinx_rtd_theme",
-    "jinja>=3.0.0",
+    "jinja2>=3.0.0",
     "nbsphinx",
     "graphviz"
 ]

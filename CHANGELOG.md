@@ -175,6 +175,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cosmology actually used, so affected runs can be identified). The value is
   now applied to every job, and an invalid name or dictionary raises
   `ValueError` before any job is built.
+- `pip install galapy-fit[doc]` could not succeed: the `doc` extra required
+  `jinja>=3.0.0`, but the PyPI package named `jinja` stops at version 1.2.
+  It now requires `jinja2>=3.0.0`, the package Sphinx uses (Read the Docs
+  was not affected: it installs from `doc/requirements.txt`).
 
 ### Internal
 - Tests: `tests/Test_Results.py` covers the `label`/`log` arguments of
