@@ -386,19 +386,22 @@ class Results () :
 
     def __setstate__ ( self, state ) :
         """Restore a pickled instance, filling in the attributes that objects
-        pickled by older versions of galapy do not carry.
+        pickled by previous versions of galapy do not carry.
+        Method kept for backward compatibility (version<=v0.6.2).
         """
         self.__dict__.update( state )
-        # Before v0.6.1 the nine default quantities were always stored and
-        # not tracked in ``_derived``.
+        # kept for backward compatibility (version<=v0.6.0): objects without
+        # ``_derived`` stored exactly the default quantities.
         if '_derived' not in state :
             self._derived = [ k for k in self._default_properties
                               if k in state ]
-        # Before v0.6.2 the likelihood was not recorded: only the built-in
-        # one could be used (same default as ``load``).
+        # kept for backward compatibility (version<=v0.6.1): objects without
+        # a likelihood marker come from runs with the built-in likelihood
+        # (same default as ``load``).
         if 'loglikelihood_name' not in state :
             self.loglikelihood_name = _default_loglikelihood_name
-        # Before v0.6.3 no plotting metadata was stored.
+        # kept for backward compatibility (version<=v0.6.2): objects without
+        # plotting metadata get an empty one.
         if '_derived_meta' not in state :
             self._derived_meta = {}
 
@@ -775,13 +778,15 @@ class Results () :
         ret.logz    = dictionary.get( 'logz',    None )
         ret.logzerr = dictionary.get( 'logzerr', None )
 
-        # Files written before the introduction of this marker can only come
-        # from a run with the built-in likelihood.
+        # The default is kept for backward compatibility (version<=v0.6.1):
+        # files without this marker come from runs with the built-in
+        # likelihood.
         ret.loglikelihood_name = dictionary.get( 'loglikelihood_name',
                                                  _default_loglikelihood_name )
 
-        # Derived quantities. Files written before the introduction of the
-        # ``derived`` key always stored exactly the nine default quantities.
+        # Derived quantities. The default is
+        # kept for backward compatibility (version<=v0.6.0): files without the
+        # ``derived`` key store exactly the nine default quantities.
         derived = dictionary.get( 'derived', None )
         if derived is None :
             derived = [ 'SED', 'Mstar', 'Mdust', 'Mgas',
@@ -792,7 +797,8 @@ class Results () :
         for k in derived :
             setattr( ret, k, dictionary[k] )
 
-        # Plotting metadata (absent from files written before v0.6.3). Only
+        # Plotting metadata; its absence is accepted for backward
+        # compatibility (version<=v0.6.2). Only
         # well-typed fields are kept: e.g. the HDF5 reader turns the string
         # 'none' into ``None``, and such a label is dropped here.
         ret._derived_meta = {}

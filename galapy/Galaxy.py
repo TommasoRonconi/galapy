@@ -704,8 +704,9 @@ class GXY ( Model ) :
         Parameters
         ----------
         store_attenuation : bool
-            (Deprecated, ignored) the average attenuation is now always stored
+            (Deprecated, ignored) the average attenuation is always stored
             in the internal variable ``Aavg`` after every ``set_parameters``.
+            Argument kept for backward compatibility (version<=v0.6.0).
 
         **kwargs : dictionary, optional
             arguments passed to function ``set_parameters()``

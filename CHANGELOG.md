@@ -136,6 +136,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     model with `agn_model = 'Fritz2006'`, since passing
     `gxy_kwargs = {'agn' : ...}` now collides with the `agn` argument that
     `initialize` builds itself.
+- Code comments, docstrings and tests no longer mention version history,
+  branches or how changes were made. Code kept only for backward
+  compatibility is marked `kept for backward compatibility
+  (version<=vX.Y.Z)`, with the last release that needs it, so that it can be
+  reviewed for removal. The tests comparing the built-in likelihood with its
+  formula up to v0.6.2 are removed (`tests/Test_Likelihood.py`).
 
 ## [0.6.3] - 2026-12-07
 

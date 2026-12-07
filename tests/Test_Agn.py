@@ -42,8 +42,8 @@ from galapy.internal.constants import Ang_to_keV, Lsun
 # Shared lgrid used throughout
 _LGRID = np.logspace(0, 10, 500)
 
-# Lbol used in Panchromatic tests: exact L☉ equivalent of old 1e44 erg/s default,
-# kept fixed so the emission reference values remain stable across refactors.
+# Lbol used in the Panchromatic tests (1e44 erg/s in L☉), the value the
+# reference emissions below were computed with.
 _LBOL_LSOL = 1.e+44 / Lsun
 
 def check_2leveldict_approxequal ( A, B ) :

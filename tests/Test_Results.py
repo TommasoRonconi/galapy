@@ -406,13 +406,14 @@ class TestMetaSerialisation :
         assert ret._derived_meta == { 'theage' : { 'label' : 'A', 'log' : True } }
 
     @pytest.mark.parametrize( 'missing', [
-        ( '_derived_meta', ),                                     # v0.6.2
-        ( '_derived_meta', 'loglikelihood_name' ),                # v0.6.1
-        ( '_derived_meta', 'loglikelihood_name', '_derived' ),    # v0.6.0
-    ] )
+        ( '_derived_meta', ),
+        ( '_derived_meta', 'loglikelihood_name' ),
+        ( '_derived_meta', 'loglikelihood_name', '_derived' ),
+    ], ids = [ 'version<=v0.6.2', 'version<=v0.6.1', 'version<=v0.6.0' ] )
     def test_objects_pickled_by_older_versions ( self, results, missing ) :
-        # Simulate pickles written by older versions by removing the
-        # attributes they did not have before pickling.
+        # kept for backward compatibility (version<=v0.6.2): simulate the
+        # pickles of those versions by removing the attributes they did not
+        # have before pickling.
         from galapy.sampling.Results import _default_loglikelihood_name
         res = _fresh( results )
         for attr in missing :

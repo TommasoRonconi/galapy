@@ -3,20 +3,17 @@
 #------------------------------------------------------------------------------#
 """
 Tests for the built-in log-likelihood (``Statistics.gaussian_loglikelihood``
-and ``Run.loglikelihood``), normalised since v0.6.3.
+and ``Run.loglikelihood``), a normalised log-density of the data.
 
 Covers:
 - the value against an independent reference built on ``scipy.stats.norm``
   (``logpdf`` for detections and 'chi2' limits, ``logcdf`` for 'S12',
   an indicator for 'simple'), for the three ``method_uplims``, with and
   without a noise model
-- the relations with the v0.6.2 formula: without noise the value shifts by
-  the constant K = 1/2 sum ln(2 pi sigma^2); with noise it is unchanged for
-  'chi2' and 'S12'
-- 'simple' with a noise model no longer depends on the errors of the limits
+- 'simple' with a noise model does not depend on the errors of the limits
 - f_cal -> 0 gives the likelihood without a noise model
-- a noise model with all parameters fixed (no KeyError in Run.loglikelihood
-  nor in Results.get_residuals / get_chi2)
+- a noise model with all parameters fixed (Run.loglikelihood and
+  Results.get_residuals / get_chi2 use the fixed values)
 - the 'S12' term stays finite far in the tail
 - upper-limit flags: integers 0/1 are cast to booleans, other values raise
 - invalid ``method_uplims`` raise ValueError (Statistics, Run, and
@@ -27,7 +24,6 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from scipy.special import erf
 from scipy.stats import norm
 
 from galapy.sampling import Run
@@ -80,28 +76,6 @@ def reference_loglikelihood ( data, error, model, uplims, method ) :
     elif method == 'simple' :
         val += 0. if np.all( m <= d ) else -np.inf
     return val
-
-
-def v062_loglikelihood ( data, error, model, uplims, method, noise ) :
-    """The formula of galapy <= 0.6.2 (Statistics + Run), for comparison."""
-    det = ~uplims
-    c2 = np.sum( ( ( data[det] - model[det] ) / error[det] )**2 )
-    d, e, m = data[uplims], error[uplims], model[uplims]
-    if method == 'chi2' :
-        u2 = np.sum( ( ( d - m ) / e )**2 )
-    elif method == 'S12' :
-        u2 = -2 * np.sum( np.log( np.sqrt( 0.5 * np.pi ) * e *
-                                  ( 1 + erf( np.sqrt( 0.5 ) * ( d - m ) / e ) ) ) )
-    elif method == 'simple' :
-        # v0.6.2 returned u2 = -inf for a violated limit, and the final
-        # isfinite check turned the resulting +inf into -inf
-        if np.any( m > d ) :
-            return -np.inf
-        u2 = 0.
-    llike = -0.5 * ( c2 + u2 )
-    if noise :
-        llike -= 0.5 * np.log( 2 * np.pi * error**2 ).sum()
-    return llike
 
 
 # ---------------------------------------------------------------------------
@@ -202,16 +176,14 @@ class TestGaussianLoglikelihood :
         assert values[0] == values[1] == values[2]
 
     def test_S12_is_finite_far_in_the_tail ( self ) :
-        # z = (d - m) / sigma = -12: the v0.6.2 expression gave -inf
+        # z = (d - m) / sigma = -12: 1 + erf(z / sqrt(2)) underflows to 0
+        # in double precision, the logarithm of the CDF must not
         data, error, model = np.array( [ 0. ] ), np.array( [ 1. ] ), np.array( [ 12. ] )
         got = Statistics.gaussian_loglikelihood( data, error, model,
                                                  np.array( [ True ] ),
                                                  method_uplims = 'S12' )
         assert np.isfinite( got )
         assert got == pytest.approx( norm.logcdf( -12. ), rel = 1e-10 )
-        with np.errstate( divide = 'ignore' ) :
-            assert v062_loglikelihood( data, error, model, np.array( [ True ] ),
-                                       'S12', noise = False ) == -np.inf
 
     @pytest.mark.parametrize( 'method', METHODS )
     def test_nan_model_is_rejected ( self, method ) :
@@ -302,31 +274,9 @@ class TestRunLoglikelihood :
         without = Run.loglikelihood( mp.par, _state( mp ), method_uplims = method )
         assert with_noise == pytest.approx( without, rel = 1e-9 )
 
-    @pytest.mark.parametrize( 'method', METHODS )
-    def test_shift_from_v062_without_noise_is_K ( self, model_point, method ) :
-        mp = model_point
-        got = Run.loglikelihood( mp.par, _state( mp ), method_uplims = method )
-        old = v062_loglikelihood( mp.data, mp.errors, mp.flux, UPLIMS, method,
-                                  noise = False )
-        norm_set = ~UPLIMS if method == 'simple' else slice( None )
-        K = 0.5 * np.log( 2 * np.pi * mp.errors[norm_set]**2 ).sum()
-        assert got - old == pytest.approx( -K, rel = 1e-9 )
-
-    @pytest.mark.parametrize( 'method', [ 'chi2', 'S12' ] )
-    def test_noise_unchanged_from_v062 ( self, model_point, method ) :
-        mp = model_point
-        state = _noise_state( mp )
-        f_cal = 0.2
-        got = Run.loglikelihood( _with_log_fcal( state, mp, np.log10( f_cal ) ),
-                                 state, method_uplims = method )
-        err = np.sqrt( mp.errors**2 + ( f_cal * mp.flux )**2 )
-        old = v062_loglikelihood( mp.data, err, mp.flux, UPLIMS, method,
-                                  noise = True )
-        assert got == pytest.approx( old, rel = 1e-9 )
-
     def test_simple_with_noise_ignores_the_errors_of_the_limits ( self, model_point ) :
-        # v0.6.2 added -1/2 ln(2 pi sigma'^2) of the limits too, a term that
-        # depends on the parameters (and diverges for zero-error limits)
+        # a normalisation term -1/2 ln(2 pi sigma'^2) of the limits would
+        # depend on the parameters (and diverge for zero-error limits)
         mp = model_point
         values = []
         for e_lim in ( 0., mp.errors[3], 10 * mp.errors[3] ) :
@@ -343,7 +293,7 @@ class TestRunLoglikelihood :
     @pytest.mark.parametrize( 'method', METHODS )
     def test_fixed_fcal ( self, model_point, method ) :
         # all the noise parameters fixed: handler.return_nested(par) has no
-        # 'noise' key (KeyError up to v0.6.2)
+        # 'noise' key
         mp = model_point
         f_cal = 0.05
         state = _noise_state( mp, f_cal = f_cal )

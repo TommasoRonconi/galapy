@@ -1,5 +1,5 @@
 #------------------------------------------------------------------------------#
-#        Test of the auxiliary data of an observation (aux_data, v0.6.3)       #
+#           Test of the auxiliary data of an observation (aux_data)            #
 #------------------------------------------------------------------------------#
 """
 Tests for the ``aux_data`` hyper-parameter: per-object data, beyond
@@ -8,8 +8,8 @@ photometry, for a custom log-likelihood, stored with the observation.
 Covers:
 - Observation: validation and canonical types of ``aux`` (numpy scalars,
   0-d arrays, numpy strings, arrays copied), rejected keys and values,
-  ``dump`` writes ``'aux'`` only when present (files without it stay
-  readable by galapy <= 0.6.2), no aliasing, round trips through
+  ``dump`` writes ``'aux'`` only when present
+  (kept for backward compatibility (version<=v0.6.2)), no aliasing, round trips through
   ``dump``/``load``, HDF5 and ``Results``
 - Run._expand_hyperpar: single-source values kept whole; catalogue values
   split per source by POSITION (pandas Series with a permuted index), the
@@ -169,7 +169,8 @@ class TestObservationAux :
             _obs( pms, aux = [ ( 'a', 1. ) ] )
 
     def test_dump_without_aux_has_no_key ( self, pms ) :
-        # galapy <= 0.6.2 passes every key of the dump to __init__
+        # kept for backward compatibility (version<=v0.6.2): those versions
+        # pass every key of the dump to __init__
         assert 'aux' not in _obs( pms ).dump()
 
     def test_dump_with_aux ( self, pms ) :
@@ -282,8 +283,8 @@ def _catalogue ( N, **overrides ) :
         **overrides )
 
 
-# Two variants differing in the SFH (not in do_AGN: on the AGN branch a
-# variant with an AGN and no agn_model emits an extra FutureWarning).
+# Two variants differing in the SFH (not in do_AGN: a variant with an AGN
+# and no agn_model emits an additional FutureWarning).
 TWO_MODELS = [ dict( sfh_model = 'insitu' ), dict( sfh_model = 'constant' ) ]
 
 
@@ -577,9 +578,7 @@ class TestTemplates :
 
     @pytest.mark.parametrize( 'mode', [ 'single', 'catalogue' ] )
     def test_template_formats_and_compiles ( self, mode, monkeypatch, tmp_path ) :
-        # Generate the file through galapy-genparams itself rather than
-        # formatting the template here, so that the test does not depend on
-        # the number of fields of the template (the AGN branch has more).
+        # The file is generated through galapy-genparams itself, as users do.
         monkeypatch.chdir( tmp_path )
         argv = [ 'galapy-genparams', '--name', 'params', '-sfh', 'insitu' ]
         if mode == 'catalogue' :

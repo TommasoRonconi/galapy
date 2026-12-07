@@ -3,10 +3,10 @@
 [build-system]
 # NOTE: numpy is deliberately NOT a build requirement. The extensions include
 # <pybind11/numpy.h>, which reaches the numpy C API at runtime through Python
-# and needs no numpy headers to compile. Listing it here forced pip to install
-# numpy inside the wheel-building container, where a missing wheel for that
-# platform meant compiling numpy from source — how the v0.6.2 manylinux build
-# failed. numpy remains a runtime dependency, below.
+# and needs no numpy headers to compile. Listing it here would make pip
+# install numpy inside the wheel-building container, where a missing numpy
+# wheel for that platform means compiling numpy from source. numpy remains a
+# runtime dependency, below.
 requires = [
     "setuptools",
     "wheel",

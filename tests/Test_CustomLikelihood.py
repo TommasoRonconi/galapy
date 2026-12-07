@@ -23,10 +23,11 @@ Covers:
   ``(par, state, **kwargs)`` contract under nautilus' functools.partial
   wrapping, is picklable, and matches the built-in likelihood exactly
 - Run._sample_parallel: the sampler dispatch of the parallel path accepts
-  nautilus (regression: it used to abort), forwards the pool and the state
+  nautilus, forwards the pool and the state
   untouched, and still rejects unknown sampler names
 - Results: loglikelihood_name attribute defaults to the built-in marker,
   survives dump/load, files without the key load as built-in
+  (kept for backward compatibility (version<=v0.6.1))
 - model_comparison.bayes_factor: accepts raw floats and Results-like objects,
   warns on mismatched or custom likelihoods, raises on missing evidence
 """
@@ -300,8 +301,8 @@ class TestPipelineStateLikelihood :
         assert Run.logprob( par_out, custom_state ) == -np.inf
 
     def test_state_without_attribute_falls_back_to_builtin ( self, state ) :
-        # backward compatibility: states pickled before this feature have no
-        # ``loglikelihood`` attribute and must keep working
+        # kept for backward compatibility (version<=v0.6.1): states without a
+        # ``loglikelihood`` attribute must keep working
         legacy = SimpleNamespace( data    = state.data,
                                   model   = state.model,
                                   noise   = state.noise,
@@ -355,7 +356,8 @@ def _make_hyperpar ( **overrides ) :
 class TestExpandHyperparLikelihood :
 
     def test_absent_attribute_gives_none ( self ) :
-        # old parameter files without the ``loglikelihood`` variable
+        # kept for backward compatibility (version<=v0.6.1): parameter files
+        # without the ``loglikelihood`` variable
         jobs = _expand_hyperpar( _make_hyperpar() )
         assert jobs[0].loglikelihood is None
 
@@ -466,8 +468,6 @@ def no_subprocess ( monkeypatch ) :
 class TestParallelDispatch :
 
     def test_nautilus_is_accepted ( self, state, no_subprocess ) :
-        # regression: nautilus was missing from the _sample_parallel dispatch
-        # and every non-serial run aborted on the else branch
         Run._sample_parallel( state, which_sampler = 'nautilus', Ncpu = 2 )
 
         ( ( _, kwargs ), ) = no_subprocess.calls
@@ -516,7 +516,8 @@ class TestResultsProvenance :
         assert ret.loglikelihood_name == 'my_likelihoods.student_t'
 
     def test_file_without_marker_loads_as_builtin ( self, results ) :
-        # files written before this release have no such key
+        # kept for backward compatibility (version<=v0.6.1): files without
+        # the marker
         d = results.dump()
         d.pop( 'loglikelihood_name' )
         ret = Results.load( d )

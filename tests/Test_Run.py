@@ -719,7 +719,9 @@ class TestExpandHyperpar:
 
     def test_missing_agn_model_defaults_to_panchromatic_and_warns(self):
         hp = _make_hyperpar(do_AGN=True)
-        del hp.agn_model  # an old parameter file, written before agn_model
+        # kept for backward compatibility (version<=v0.6.3): a parameter
+        # file without agn_model
+        del hp.agn_model
         with pytest.warns(FutureWarning, match='agn_model'):
             jobs = _expand_hyperpar(hp)
         assert jobs[0].agn_model == 'Panchromatic'
@@ -771,12 +773,13 @@ class TestExpandHyperpar:
 
 
 # ===========================================================================
-# Unique output names for model variants (v0.6.3)
+# Unique output names for model variants
 # ===========================================================================
 
 class TestUniqueRunIds:
-    """Variants differing only in settings that the suffixes did not encode
-    used to share a run_id, so their results files overwrote each other."""
+    """Every variant must get its own run_id, also when the variants differ
+    only in settings that the suffixes do not encode: otherwise their results
+    files would overwrite each other."""
 
     @staticmethod
     def _ids(**overrides):
@@ -850,7 +853,7 @@ class TestUniqueRunIds:
 
 
 # ===========================================================================
-# The cosmo hyper-parameter reaches the model (v0.6.3)
+# The cosmo hyper-parameter reaches the model
 # ===========================================================================
 
 def _cosmo_dict(name):

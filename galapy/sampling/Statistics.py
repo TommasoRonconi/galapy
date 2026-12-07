@@ -45,12 +45,6 @@ def chi2_uplim ( data, error, model ) :
         :math:`-2 \sum_j \ln\Phi(z_j)`, computed with
         ``scipy.special.log_ndtr`` (accurate far in the tail). ``numpy.inf``
         if any term is NaN or zero probability.
-
-    Notes
-    -----
-    Up to v0.6.2 this returned
-    :math:`-2 \sum_j \ln[\sqrt{2\pi}\,\sigma_j\,\Phi(z_j)]`, which is not
-    a normalised term, and lost precision for :math:`z \lesssim -7`.
     """
     d, e, m = numpy.asarray( data ), numpy.asarray( error ), numpy.asarray( model )
     with numpy.errstate( divide = 'ignore', invalid = 'ignore' ) :
@@ -139,9 +133,6 @@ def gaussian_loglikelihood ( data, error, model, uplims, method_uplims = 'simple
     The value is a normalised log-density of the data, so evidences computed
     with it are comparable with those of any other normalised likelihood of
     the same data, with the same upper-limit treatment and in the same units.
-    Up to v0.6.2 it returned
-    :math:`-\frac{1}{2}(\chi^2_{\mathcal{D}} + u)`, without the
-    :math:`-\frac{1}{2}\ln(2\pi\sigma^2)` terms.
     """
     try :
         f_uplim = f_uplims[ method_uplims ]

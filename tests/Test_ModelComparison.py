@@ -60,7 +60,7 @@ class TestJeffreysScale :
     @pytest.mark.parametrize( 'nan', [ float( 'nan' ), numpy.nan,
                                        numpy.float64( 'nan' ) ] )
     def test_nan_raises ( self, nan ) :
-        # NaN used to fall through every threshold and be reported as
+        # NaN fails every threshold comparison: it must not be reported as
         # 'Decisive evidence in favour of model 2'
         with pytest.raises( ValueError, match = 'NaN' ) :
             jeffreys_scale( nan )

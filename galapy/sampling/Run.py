@@ -369,6 +369,8 @@ def logprob ( par, state, **kwargs ) :
 
     pmin, pmax = state.handler.par_prior.T
     if all( ( pmin < par ) & ( par < pmax ) ) :
+        # the fallback is kept for backward compatibility (version<=v0.6.1):
+        # states without a ``loglikelihood`` attribute
         return getattr( state, 'loglikelihood', loglikelihood )( par, state,
                                                                  **kwargs )
 
@@ -387,9 +389,10 @@ def sample ( state, sampler = 'dynesty', nwalkers = None, nsamples = None,
     sampling_kw = dict( _default_sampling_kw.get( sampler, {} ) )
     sampling_kw.update( run_sampling_kw )
 
-    # Log-likelihood of the run: the custom one carried by the state, when
-    # present, otherwise the built-in default. The emcee branch goes through
-    # ``logprob``, which resolves it the same way.
+    # Log-likelihood of the run: the one carried by the state. The fallback
+    # to the built-in one is kept for backward compatibility (version<=v0.6.1):
+    # states without a ``loglikelihood`` attribute. The emcee branch goes
+    # through ``logprob``, which resolves it the same way.
     logl = getattr( state, 'loglikelihood', loglikelihood )
 
     if sampler == 'dynesty' :
@@ -485,6 +488,8 @@ def store_results ( state, sampler,
                       method     = method,
                       lightweight = lightweight,
                       derived    = store_quantities,
+                      # fallback kept for backward compatibility (version<=v0.6.1):
+                      # states without ``loglikelihood``
                       loglikelihood_name = loglikelihood_name(
                           getattr( state, 'loglikelihood', loglikelihood )
                       ) )
@@ -549,6 +554,8 @@ def _sample_parallel ( state, which_sampler = 'dynesty',
         sampling_kw = dict( _default_sampling_kw.get( which_sampler, {} ) )
         sampling_kw.update( run_sampling_kw )
 
+        # the fallback is kept for backward compatibility (version<=v0.6.1):
+        # states without a ``loglikelihood`` attribute
         with DynestyPool(
                 Ncpu,
                 getattr( state, 'loglikelihood', loglikelihood ),
@@ -856,6 +863,8 @@ def _expand_hyperpar ( hyperpar ) :
     # in the main process before any job is built. Per-object data for it
     # travel with the observation (``aux_data``, Step 3b), not with the
     # likelihood.
+    # The default is kept for backward compatibility (version<=v0.6.1):
+    # parameter files without a ``loglikelihood`` entry.
     custom_logl = getattr( hyperpar, 'loglikelihood', None )
     resolved_logl = _resolve_loglikelihood( custom_logl )
 
@@ -880,10 +889,11 @@ def _expand_hyperpar ( hyperpar ) :
     # ------------------------------------------------------------------ #
     # Step 2c — AGN model, run-wide default overridable per variant       #
     # ------------------------------------------------------------------ #
-    # Parameter files written before the AGN model became a choice have no
-    # ``agn_model`` entry: they fall back to 'Panchromatic', which changes
-    # the model such files were written for (Fritz2006). Warn, unfiltered,
-    # whenever an AGN is actually built from the run-wide default.
+    # The warning is kept for backward compatibility (version<=v0.6.3):
+    # parameter files without an ``agn_model`` entry fall back to
+    # 'Panchromatic', which changes the model such files were written for
+    # (Fritz2006). Warn, unfiltered, whenever an AGN is actually built from
+    # the run-wide default.
     agn_model = getattr( hyperpar, 'agn_model', None )
     if agn_model is None :
         agn_model = 'Panchromatic'
@@ -939,6 +949,8 @@ def _expand_hyperpar ( hyperpar ) :
                 'model variants: set "aux_data" once at the top level of the '
                 'parameter file.'
             )
+    # The default is kept for backward compatibility (version<=v0.6.2):
+    # parameter files without an ``aux_data`` entry.
     aux_per_source = _split_aux_data( getattr( hyperpar, 'aux_data', None ),
                                       N, catalogue = raw_fluxes.ndim == 2 )
     if ( any( aux_per_source ) and
@@ -1046,6 +1058,8 @@ def _expand_hyperpar ( hyperpar ) :
                 run_id            = job_run_id,
                 store_method      = hyperpar.store_method,
                 store_lightweight = hyperpar.store_lightweight,
+                # default kept for backward compatibility (version<=v0.6.0):
+                # parameter files without a ``store_quantities`` entry
                 store_quantities  = getattr( hyperpar, 'store_quantities', None ),
                 pickle_sampler    = hyperpar.pickle_sampler,
                 pickle_raw        = hyperpar.pickle_raw,
@@ -1756,8 +1770,8 @@ sampling_kw = {{}}
 #
 # Per-object data (measurements and their errors) belong in 'aux_data', in the
 # observation block above: they are then split per source in catalogue runs
-# and saved with the results. functools.partial can still bind fixed settings
-# of the function, but the bound values are not recorded in the results files.
+# and saved with the results. functools.partial can bind fixed settings of
+# the function, but the bound values are not recorded in the results files.
 #
 # NOTE: there is one likelihood per parameter file. It cannot be overridden
 # per entry of the 'models' list: evidences computed with different

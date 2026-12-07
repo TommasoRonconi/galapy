@@ -11,10 +11,8 @@ _FLOOR = 1.e-300   # minimum positive value used before taking logs
 class lin_interp:
     """Piecewise-linear interpolator with linear extrapolation beyond the grid.
 
-    Pure-Python replacement for the former ``galapy.internal.interp``
-    compiled extension.  Uses ``numpy.interp`` for in-range evaluation and
-    propagates the edge slopes for out-of-range points.  The public API is
-    identical to the old C++ class so all call sites are unaffected.
+    Uses ``numpy.interp`` for in-range evaluation and propagates the edge
+    slopes for out-of-range points.
 
     Parameters
     ----------

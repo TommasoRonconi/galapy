@@ -199,9 +199,9 @@ class Observation () :
             uplims = self.uplims,
             pms_kwargs = self.pms.dump(),
         )
-        # Written only when present: galapy <= 0.6.2 passes every key of this
-        # dictionary to ``__init__``, so files without auxiliary data stay
-        # readable by older versions.
+        # kept for backward compatibility (version<=v0.6.2): written only when
+        # present, so that files without auxiliary data stay readable by
+        # versions that pass every key of this dictionary to ``__init__``.
         if self.aux :
             ret['aux'] = { k : ( v.copy() if isinstance( v, numpy.ndarray ) else v )
                            for k, v in self.aux.items() }
