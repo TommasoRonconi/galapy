@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Nothing new
+
+## [0.6.3] - 2026-12-07
+
 ### Added
 - `Results.add_property` takes two new optional arguments, `label` (the
   LaTeX symbol, without `$`) and `log` (whether to draw the quantity on a
