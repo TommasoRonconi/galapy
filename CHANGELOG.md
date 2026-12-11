@@ -64,6 +64,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `galapy.analysis.plot.sed_components` and `sed_flux`: extra keyword
   arguments are forwarded to `matplotlib`'s `plot` (defaults `ls = '-'`,
   `lw = 1.5`).
+- `galapy.analysis.plot.clr_agn`: a pastel colour list for the AGN
+  components (accretion disk, dust, X-ray, radio, plus one extra colour),
+  distinguishable from each other and from the first 8 colours of `clr` also
+  for colour-blind readers.
 - `c++/utl/include/utilities.h`: templated `utl::sigmoid( x, k )`.
 - Tests: `Test_Agn.py` ported to the new dispatcher, with reference values
   guarding the Fritz2006 emission, `test_agn_invalid_model`, and a Panchromatic

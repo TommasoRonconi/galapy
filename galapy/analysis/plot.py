@@ -34,6 +34,12 @@ plt.rcParams['mathtext.fontset'] = 'stix'
 plt.style.use(difflib.get_close_matches('seaborn-v0_8-deep', mpl_sty_av)[0]) 
 clr = plt.rcParams['axes.prop_cycle'].by_key()['color']
 
+# Pastel colours for the AGN components: accretion disk, dust, X-ray corona,
+# radio jets and one extra colour. They stay distinguishable from each other
+# and from the first 8 colours of ``clr`` also under deuteranopia,
+# protanopia and tritanopia.
+clr_agn = [ '#a6c0e9', '#ee958b', '#b098ee', '#62c9bb', '#d3bb5b' ]
+
 ######################################################################################
 # Internal imports
 
