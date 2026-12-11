@@ -23,6 +23,10 @@ plt.rcParams['figure.figsize'] = (7,5)
 plt.rcParams['font.size'] = 14
 plt.rcParams['lines.linewidth'] = 2.
 plt.rcParams['text.latex.preamble'] = r"\usepackage{amsmath}"
+plt.rcParams['font.family'] = 'serif'
+plt.rcParams['font.serif'] = [ 'Times New Roman', 'Times', 'Nimbus Roman',
+                               'Liberation Serif', 'STIXGeneral', 'DejaVu Serif' ]
+plt.rcParams['mathtext.fontset'] = 'stix'
 
 # this should select seaborn-v0_8-deep
 # in all matplotlib installations
