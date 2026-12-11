@@ -61,7 +61,7 @@ BASE_PARAMS = {
 }
 
 AGN_PARAMS = {
-    'agn.fAGN'        : ([-3., 3.], True),
+    'agn.fAGN'        : ([-3., 0.], True),
     'agn.template.ct' : 40,
     'agn.template.al' : 0.,
     'agn.template.be' : -0.5,
@@ -229,6 +229,21 @@ class TestParameterRegistration:
         free = list(state.handler.par_free)
         assert 'galaxy.agn.fAGN' in free
 
+    def test_fritz_fAGN_prior_below_one(self, monkeypatch, tmp_path):
+        # fAGN is a fraction (Fritz2006 rejects fAGN >= 1): the log10 prior of
+        # the defaults and of the generated parameter file must stay <= 0
+        import ast, re, sys
+        from galapy.Galaxy import gxy_params_defaults
+        assert gxy_params_defaults['agn.fAGN'][1][1] <= 0.
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(sys, 'argv', ['galapy-genparams', '--name', 'params',
+                                          '-agn', 'Fritz2006'])
+        Run._generate_parameter_file()
+        text = (tmp_path / 'params.py').read_text()
+        entry = re.search(r"^\s*'agn\.fAGN'\s*:\s*(\(.*\)),\s*$", text, re.M)
+        prior, log = ast.literal_eval(entry.group(1))
+        assert log is True and prior[1] <= 0.
+
     def test_panchromatic_free_param_registered(self):
         state = _init(do_AGN=True, agn_model='Panchromatic',
                       extra_params=PANCHROMATIC_PARAMS)
@@ -237,7 +252,7 @@ class TestParameterRegistration:
 
     def test_agn_old_keys_trigger_warning(self):
         old_key_params = dict(BASE_PARAMS)
-        old_key_params.update({'agn.fAGN': ([-3., 3.], True), 'agn.ct': 40})
+        old_key_params.update({'agn.fAGN': ([-3., 0.], True), 'agn.ct': 40})
         with pytest.warns(UserWarning, match='galaxy.agn.ct'):
             Run.initialize(
                 BANDS, FLUXES, ERRORS, UPLIMS,

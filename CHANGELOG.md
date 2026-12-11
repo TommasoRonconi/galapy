@@ -105,6 +105,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Panchromatic`: the smoothing kernel of the jets and X-ray components is a
   method rather than a lambda stored as an instance attribute; lambdas cannot
   be pickled, which a model shipped to spawned worker processes requires.
+- `Panchromatic` dust emission: beyond 40 μm the template is a modified black
+  body with emissivity index β = 1.5 (Mullaney et al. 2011), i.e.
+  λL_λ ∝ λ^(α−3) / (e^(hc/λkT) − 1) with α = −2.5. The code used α = −1.5,
+  the exponent of F_ν rather than of νF_ν, which corresponds to β = 0.5: the
+  far-IR emission fell too slowly. For the same absorbed energy, λL_λ of the
+  dust is now lower by ×0.92 at 40 μm, ×0.49 at 100 μm, ×0.19 at 250 μm and
+  ×0.10 at 500 μm, and correspondingly higher in the mid-IR (up to ×1.13).
+- `Panchromatic` X-ray emission: the 2–10 keV bolometric correction
+  K_X(L_bol) of Duras et al. (2020, Eq. 2) used b = 11.48, the value of their
+  fit as a function of L_X (Eq. 3), instead of b = 11.93. K_X was too large
+  and L_X too low, by ×0.93 at L_bol = 10^10.4 L☉, ×0.84 at 10^11, ×0.66 at
+  10^12 and ×0.55 at 10^13 L☉.
+- Fritz2006: the default prior of `agn.fAGN` (in `gxy_params_defaults` and
+  in the generated parameter files) was log10 fAGN in [−3, 3], but fAGN is
+  the AGN fraction of the dust IR luminosity and values ≥ 1 are rejected, so
+  half of the prior, including its centre, could never fit. It is now
+  [−3, 0]. With the previous range, the evidence of Fritz2006 fits carried
+  a penalty of about ln 2.
 
 ### Internal
 - Merge of `devel` (v0.6.2 and later) into `AGN`; how the conflicts were
@@ -142,6 +160,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (version<=vX.Y.Z)`, with the last release that needs it, so that it can be
   reviewed for removal. The tests comparing the built-in likelihood with its
   formula up to v0.6.2 are removed (`tests/Test_Likelihood.py`).
+- Tests: the Panchromatic reference emission in `Test_Agn.py` is recomputed
+  for the corrected dust slope and bolometric correction; new tests check
+  K_X against Duras et al. (2020, Eq. 2), the Rayleigh–Jeans slope of the
+  dust emission (λL_λ ∝ λ^−4.5 for β = 1.5) and that the default `fAGN`
+  priors stay below 1 (`Test_Run.py`).
 
 ## [0.6.3] - 2026-12-07
 

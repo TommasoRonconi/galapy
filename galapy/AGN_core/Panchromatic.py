@@ -229,11 +229,15 @@ class agn_attenuation () :
 
 class agn_dust () :
     
-    def __init__ ( self, lgrid, TH = 1500., 
-                   expnt = [0.8, -0.8, -1.5], 
-                   bound = [5.e+4, 2.e+5, 4.e+5, numpy.inf], 
+    def __init__ ( self, lgrid, TH = 1500.,
+                   expnt = [0.8, -0.8, -2.5],
+                   bound = [5.e+4, 2.e+5, 4.e+5, numpy.inf],
                    **kwargs ) :
-        
+        # Beyond the last bound lambda * L_lambda is proportional to
+        # lambda**(expnt[-1] - 3) / ( exp(hc / lambda k TH) - 1 ). The default
+        # expnt[-1] = -2.5 is a modified black body with emissivity index
+        # beta = 1.5, i.e. L_nu ~ nu**beta * B_nu(TH) (Mullaney et al. 2011).
+
         # set lambda grid
         self.lgrid = lgrid # shallow copy
         
@@ -434,7 +438,10 @@ class agn_xray () :
     def get_normalization ( self, norm = None ) :
         
         if self.norm == 'bolometric' :
-            return 10.96 * ( 1. + ( numpy.log10( self.Lbol ) / 11.48 )**17.79 )
+            # Hard X-ray (2-10 keV) bolometric correction K_X = Lbol / L_X as
+            # a function of Lbol in solar units: Duras et al. (2020), Eq. 2,
+            # general sample (Table 1).
+            return 10.96 * ( 1. + ( numpy.log10( self.Lbol ) / 11.93 )**17.79 )
            
     def set_params ( self, Lbol = None, theta_view = None ) :
         changed = False

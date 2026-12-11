@@ -1462,7 +1462,7 @@ aux_data = None
 #   models = [
 #       dict(do_AGN=True, agn_model='Fritz2006',
 #            galaxy_parameters={
-#                'agn.fAGN' : ([-3., 3.], True),
+#                'agn.fAGN' : ([-3., 0.], True),
 #            }),
 #       dict(do_AGN=True, agn_model='Panchromatic',
 #            galaxy_parameters={
@@ -1958,7 +1958,8 @@ def _generate_parameter_file () :
     agn_params = {
         'Fritz2006' : """
     # Fritz2006 model
-    'agn.fAGN' : ( [-3., 3.], True ),
+    # fAGN is the AGN fraction of the dust IR luminosity: it must be < 1
+    'agn.fAGN' : ( [-3., 0.], True ),
 
     # Template-selecting parameters: these select one of the 24000 pre-computed
     # Fritz+2006 templates by snapping to the nearest discrete grid value.

@@ -149,7 +149,7 @@ gxy_params_defaults = {
     # Fritz+2006 model
 
     'agn.fAGN' : ( 'Fraction with respect to the total dust IR luminosity contributed by the AGN',
-                   [-3., 3.], True, 'f_\\mathrm{AGN}' ),
+                   [-3., 0.], True, 'f_\\mathrm{AGN}' ),
     
     'agn.template.ct' : ( 'Torus half-aperture angle (template parameter)', 40, None, '\\Theta' ),
     'agn.template.al' : ( 'Density parameter, exponential part (template parameter)', 0., None, '\\alpha' ),

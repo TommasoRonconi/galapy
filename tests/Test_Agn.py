@@ -257,13 +257,37 @@ def test_agn_panchromatic_emission ( agn_pan ) :
     assert em.shape == ll.shape
     assert not np.any( np.isnan( em ) )
     assert np.all( em >= 0. )
-    expected = np.array( [ 1.40697062e+09, 4.90034180e+08, 1.56345563e+08,
-                            4.74456243e+07, 1.14968625e+07, 5.94710472e+06,
-                            1.13201935e+07, 1.85147815e+07, 7.55356380e+06,
-                            1.24909433e+06, 2.21994768e+05, 5.66239762e+04,
-                            6.63297207e+04, 3.14606799e+04, 4.11599468e+03,
-                            2.60765330e+03, 8.06368988e+02, 1.93090266e+02,
-                            4.37826172e+01, 9.47538245e+00 ] )
+    expected = np.array( [ 1.52054800e+09, 5.29591886e+08, 1.68958579e+08,
+                            5.11816193e+07, 1.22008361e+07, 5.98938960e+06,
+                            1.13207015e+07, 1.85147815e+07, 7.55356380e+06,
+                            1.24909433e+06, 2.22776572e+05, 6.40584552e+04,
+                            7.51189312e+04, 3.36694345e+04, 3.90713580e+03,
+                            2.60286472e+03, 8.06297606e+02, 1.93089306e+02,
+                            4.37826047e+01, 9.47538229e+00 ] )
     np.testing.assert_allclose( em, expected, rtol = 1e-5 )
+
+
+def test_panchromatic_xray_bolometric_correction () :
+
+    """K_X = Lbol / L_X follows Duras et al. (2020), Eq. 2, general sample."""
+
+    core = Panchromatic( _LGRID, do_Xray = True )
+    for logL in ( 9., 10.4, 12., 13. ) :
+        core.set_parameters( Lbol = 10.**logL )
+        expected = 10.96 * ( 1. + ( logL / 11.93 )**17.79 )
+        assert core.xray.get_normalization() == pytest.approx( expected, rel = 1e-10 )
+
+
+def test_panchromatic_dust_rayleigh_jeans_slope () :
+
+    """Far-IR dust emission: a modified black body with emissivity index
+    beta = 1.5 (Mullaney et al. 2011), so that in the Rayleigh-Jeans regime
+    lambda L_lambda is proportional to lambda**-(3 + beta)."""
+
+    core = Panchromatic( _LGRID, do_Xray = False )
+    ll = np.array( [ 1.e+7, 2.e+7 ] )   # hc / (lambda k T_H) << 1 at T_H = 1500 K
+    lL = core.dust( ll )
+    slope = np.log( lL[1] / lL[0] ) / np.log( ll[1] / ll[0] )
+    assert slope == pytest.approx( -4.5, abs = 0.02 )
 
     
