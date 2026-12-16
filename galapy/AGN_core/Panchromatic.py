@@ -3,33 +3,38 @@
 
 import numpy
 from scipy.ndimage import gaussian_filter
-from scipy.special import erf, expit, gamma as Gamma, zeta
+from scipy.special import expit, ndtr
 from scipy.constants import h,c,k
 # [hc/k] = Ang * K
-hc_k = 1.e+10 * h * c / k  
+hc_k = 1.e+10 * h * c / k
+# smallest log-value representable (log of the smallest positive double)
+_LOGTINY = numpy.log( numpy.finfo( float ).tiny )
+# internal wavelength grid [Angstrom] on which templates and integrals are built
+_LGRID = numpy.logspace( -3., 12., 2001 )
 
 #######################################################################################
 # Internal imports
 
-from galapy.internal.utils import find_nearest, trap_int
+from galapy.internal.utils import trap_int
 from galapy.internal.interp import lin_interp
-# from galapy.internal.abc import Model
 from galapy.internal.constants import clight, Ang_to_keV
 
 #######################################################################################
 # Support functions
 
-def sigmoid ( x, k, tol=1.e-7 ) :
-    """Sigmoid filter, returns zero if value lower than tolerance"""
-    ret = expit(k*x)
-    return ret * (ret>tol)
-def inv_sigmoid ( x, k, tol=1.e-7 ) :
-    """Inverse Sigmoid filter, returns zero if value higher than tolerance"""
+# Smooth steps with the same central slope as expit(k*x), but Gaussian tails:
+# they vanish faster than any power law, so no truncation is needed.
+_c_step = numpy.sqrt( numpy.pi / 8. )
+def sigmoid ( x, k ) :
+    """Smooth step rising around x = 0 with central slope k/4"""
+    return ndtr( _c_step * k * x )
+def inv_sigmoid ( x, k ) :
+    """Smooth step falling around x = 0 with central slope -k/4"""
+    return ndtr( -_c_step * k * x )
+def _inv_logistic ( x, k, tol=1.e-7 ) :
+    """Inverse logistic function, returns zero if value lower than tolerance"""
     ret = 1.0 - expit(k*x)
     return ret * (ret>tol)
-def gaussian ( x, k ) :
-    """Gaussian filter, returns zero if value lower than tolerance"""
-    return 0.5*(1.+erf(x/k))
 def safe_exp(x):
     """
     Compute a numerically stable exponential using the logistic sigmoid (expit).
@@ -66,7 +71,7 @@ class piecewise_powerlaw () :
     def __init__ ( self, lgrid, 
                    expnt = [1.2, 0.8, -0.5, -3.0], 
                    bound = [12.5, 500., 1250., 5.e+4, numpy.inf],
-                   sigma = .3, tol = 1.e-7
+                   sigma = .3
                  ) :
         self.lgrid  = lgrid
         self.smooth = 1./sigma
@@ -76,35 +81,39 @@ class piecewise_powerlaw () :
         
         # compute weights
         self.weight = numpy.array([
-            sigmoid( self.llgrid - self.lbound[i], self.smooth, tol ) *
-            inv_sigmoid( self.llgrid - self.lbound[i+1], self.smooth, tol )
+            sigmoid( self.llgrid - self.lbound[i], self.smooth ) *
+            inv_sigmoid( self.llgrid - self.lbound[i+1], self.smooth )
             for i in range(self.lbound.size-1) 
         ])
         
-        # compute coefficients
+        self._set_expnt( self.expnt )
+
+    def _set_expnt ( self, expnt ) :
+        """(Re-)compute the normalized emission for the exponents ``expnt``"""
+        expnt = numpy.array(expnt, dtype=float)
+        # windowed power laws, recomputed only for the exponents that change
+        if not hasattr( self, '_base' ) :
+            self._base = numpy.exp( expnt[:,numpy.newaxis] * self.llgrid ) * self.weight
+        else :
+            for ii in numpy.flatnonzero( expnt != self.expnt ) :
+                self._base[ii] = numpy.exp( expnt[ii] * self.llgrid ) * self.weight[ii]
+        self.expnt = expnt
+        # compute coefficients (continuity at the bounds)
         self.coeff = numpy.zeros_like(self.expnt)
-        indices = find_nearest( self.llgrid, self.lbound[:-1] )
         for ii in range(self.expnt.size-2, -1, -1) :
-            jj = indices[ii+1]
             self.coeff[ii] = (
                 self.coeff[ii+1] +
                 (self.expnt[ii+1]-self.expnt[ii]) *
-                self.llgrid[jj]
+                self.lbound[ii+1]
             )
             
         # compute emission
-        self._emission = (
-            numpy.exp(
-                self.coeff[:,numpy.newaxis] +
-                self.expnt[:,numpy.newaxis] * 
-                self.llgrid 
-            ) * self.weight
-        ).sum(axis=0)
+        self._emission = numpy.exp( self.coeff ) @ self._base
         
         # normalize emission
-        # self._emission /= trap_int(self.lgrid, self._emission/self.lgrid)
         # the integral is in ln(lambda) because we consider nu*L(nu) -> L(lambda)/lambda
-        self._emission /= trap_int(self.llgrid, self._emission) 
+        self.norm = trap_int(self.llgrid, self._emission)
+        self._emission /= self.norm
         
 #######################################################################################
 # Support functions
@@ -123,24 +132,28 @@ class agn_disk ( piecewise_powerlaw ) :
             Lbol = 1.e+11, theta_view = 0.0, delta = -0.36,
             **kwargs ) :
         kwargs.update(
-            expnt = [1.2, 0.8, -0.5+delta, -3.0], 
+            expnt = [1.2, 0.8, -0.5+delta, -3.0],
             bound = [12.5, 500., 1250., 5.e+4, numpy.inf]
         )
-        super().__init__(*args, **kwargs) 
-        log_pw = -99 * numpy.ones_like(self._emission)
+        super().__init__(*args, **kwargs)
+        self._set_log()
+        self.delta = delta
+        # set free parameters
+        _ = self.set_params( Lbol = Lbol, theta_view = theta_view )
+
+    def _set_log ( self ) :
+        log_pw = numpy.full_like(self._emission, _LOGTINY)
         # safe log:
         numpy.log(
             self._emission, out = log_pw,
             where=(self._emission>0.0)
         )
         # interpolator:
-        self._fcall = lin_interp( 
-            self.llgrid, 
+        self._fcall = lin_interp(
+            self.llgrid,
             log_pw
         )
-        # set free parameters
-        _ = self.set_params( Lbol = Lbol, theta_view = theta_view ) 
-        
+
     def set_params ( self, Lbol = None, theta_view = None, delta = None ) :
         changed = False
         if Lbol is not None :
@@ -148,21 +161,26 @@ class agn_disk ( piecewise_powerlaw ) :
             changed |= True
         if theta_view is not None :
             self.theta_view = theta_view
-            costheta = numpy.cos(self.theta_view)
             self.view_fact = get_view_fact( self.theta_view )
             changed |= True
-        if delta is not None :
-            pass # PLACEHOLDER <----------------------------------------------- !!!
+        if delta is not None and delta != self.delta :
+            self.delta = delta
+            self._set_expnt( [1.2, 0.8, -0.5+delta, -3.0] )
+            self._set_log()
+            changed |= True
         return changed
-        
+
+    def iso ( self, ll ) :
+        """Isotropic-equivalent disk emission (Lbol * normalized shape)"""
+        ret1 = self._fcall(numpy.log(ll))
+        # return zero values when the function is not defined:
+        return self.Lbol * numpy.where(
+            ret1>_LOGTINY, numpy.exp(ret1), 0.
+        )
+
     def __call__ ( self, ll, **kwargs ) :
         _ = self.set_params(**kwargs)
-        ret1 = self._fcall(numpy.log(ll))
-        ret2 = numpy.zeros_like(ret1)
-        # return zero values when the function is not defined:
-        return self.Lbol * self.view_fact * numpy.where(
-            ret1>-99, numpy.exp(ret1), ret2
-        )
+        return self.view_fact * self.iso( ll )
 
 #######################################################################################
 # AGN attenuation
@@ -172,33 +190,45 @@ _f47 = 0.57142857142857140
 
 class agn_attenuation () :
 
+    # A_lambda/E(B-V) of the SMC: Prevot et al. (1984) E(lambda-V)/E(B-V) at
+    # 1275-5291 Angstrom plus R_V = 2.74 (Gordon et al. 2003). Below 1275
+    # Angstrom a smooth roll-over to the constant 24, of the order of the values
+    # of SMC dust models between 700 and 1000 Angstrom
+    # ( [ (17.27 (lambda/1275)^-1.3)^-4 + 24^-4 ]^-1/4 ); above 5291 Angstrom
+    # the SMC dust-model curve used by CIGALE (Yang et al. 2022), rescaled to
+    # match at 5291 Angstrom.
     ll_pr84 = numpy.log10([
+          10., 320., 359., 403., 452., 508., 570., 639., 717., 804., 903.,1013.,1136.,
         1275.,1330.,1385.,1435.,1490.,1545.,1595.,
         1647.,1700.,1755.,1810.,1860.,1910.,2000.,
         2115.,2220.,2335.,2445.,2550.,2665.,2778.,
-        2890.,2995.,3105.,3704.,4255.,5291., 5292.
+        2890.,2995.,3105.,3704.,4255.,5291.,
+        6000.,7000.,9000.,1.25e+4,1.65e+4,2.2e+4,3.5e+4,5.e+4
     ])
-    AV_pr84 = numpy.array([
+    AV_pr84 = numpy.r_[
+        [ 23.98, 23.98, 23.97, 23.94, 23.90, 23.82, 23.67, 23.42, 23.00, 22.31,
+          21.28, 19.88, 18.17 ],
+        2.74 + numpy.array([
         13.54,12.52,11.51,10.80, 9.84, 9.28, 9.06, 
          8.49, 8.01, 7.71, 7.17, 6.90, 6.76, 6.38,
          5.85, 5.30, 4.53, 4.24, 3.91, 3.49, 3.15, 
-         3.00, 2.65, 2.29, 1.67, 1.00, 0.00, 0.00
-    ])
+         3.00, 2.65, 2.29, 1.67, 1.00, 0.00 ]),
+        [ 2.299,1.820,1.213,0.705,0.464,0.308,0.153,0.088 ]
+    ]
     
     def __init__ ( self, Delta = 0.7, EBV = 0.02 ) :
         self._fSMC_pr84 = lin_interp(
             type(self).ll_pr84, type(self).AV_pr84
         )
         _ = self.set_params( Delta = Delta, EBV = EBV )
-        self.Av = self._Av( 10.**type(self).ll_pr84 )
 
     def set_params ( self, Delta = None, EBV = None ) :
         changed = False
         if Delta is not None :
             self.Delta = Delta
             sinD = numpy.sin( self.Delta )
-            self.fact_trigonometric1 = _f47 + _f37 * numpy.cos(self.Delta)**2 - _f47 * sinD*sinD*sinD 
-            self.fact_trigonometric2 = _f37 * sinD*sinD + _f47 * sinD*sinD*sinD
+            # fraction of the disk luminosity escaping a torus with a sharp edge
+            self.fact_trigonometric1 = _f47 + _f37 * numpy.cos(self.Delta)**2 - _f47 * sinD*sinD*sinD
             changed |= True
         if EBV is not None :
             self.EBV = EBV
@@ -211,90 +241,100 @@ class agn_attenuation () :
     def __repr__ ( self ) :
         return f'{type(self).__name__}(Delta = {self.Delta}, EBV = {self.EBV})'
 
+    def curve ( self, ll ) :
+        """A_lambda / E(B-V) at the wavelengths ll [Angstrom]"""
+        return numpy.maximum(
+            self._fSMC_pr84( numpy.log(ll)*0.43429448190325176 ), 0. )
+
     def _Av ( self, ll ) :
-        return 10**(
-            -0.4 * self.EBV * self._fSMC_pr84( numpy.log(ll)*0.43429448190325176 )
-        )
-            
-    def attenuation ( self, ll, theta_view = 0.0, **kwargs ) :
-        _ = self.set_params( **kwargs )
-        self.Av = self._Av( ll )
-        if theta_view < 0.5*numpy.pi - self.Delta :
-            return self.Av
-        return numpy.zeros_like( ll )
-        
+        """Transmission of the polar dust screen"""
+        return 10**( -0.4 * self.EBV * self.curve( ll ) )
+
 
 #######################################################################################
 # AGN dust emission: torus + polar
 
 class agn_dust () :
+    """Dust emission templates, lambda * L_lambda with unit integral over ln(lambda).
+
+    - warm dust: piecewise power law with exponents expnt[:-1] between the
+      bounds. Beyond bound[-2] it decreases as the Rayleigh-Jeans tail of a
+      modified black body with emissivity index beta = -1 - expnt[-1]
+      (beta = 1.5 by default, Mullaney et al. 2011),
+      lambda * L_lambda ~ lambda**(expnt[-1] - 2);
+    - hot dust: black body of temperature TH,
+      lambda * L_lambda ~ lambda**-4 / ( exp(hc / lambda k TH) - 1 ),
+      switched off beyond bound[-2], where the far-IR tail of the warm dust
+      starts.
+
+    Called, it returns the angle-averaged torus emission, in which the hot
+    dust carries the fraction fhot of the luminosity.
+    """
     
-    def __init__ ( self, lgrid, TH = 1500.,
+    def __init__ ( self, lgrid, TH = 900., fhot = 0.4,
                    expnt = [0.8, -0.8, -2.5],
                    bound = [5.e+4, 2.e+5, 4.e+5, numpy.inf],
                    **kwargs ) :
-        # Beyond the last bound lambda * L_lambda is proportional to
-        # lambda**(expnt[-1] - 3) / ( exp(hc / lambda k TH) - 1 ). The default
-        # expnt[-1] = -2.5 is a modified black body with emissivity index
-        # beta = 1.5, i.e. L_nu ~ nu**beta * B_nu(TH) (Mullaney et al. 2011).
 
         # set lambda grid
         self.lgrid = lgrid # shallow copy
+        self.fhot = fhot
         
-        # piecewise power-law
+        # warm dust: piecewise power-law
         _pw = piecewise_powerlaw(
-            self.lgrid, expnt = expnt[:-1], bound = bound[:-1], **kwargs
+            self.lgrid, expnt = list(expnt[:-1]) + [expnt[-1]-2.], bound = bound, **kwargs
         )
-        # normalized at 1/2 of total contribution
-        _logpw = -99.0 * numpy.ones_like( _pw._emission )
+        _logpw = numpy.full_like( _pw._emission, _LOGTINY )
         # safe log
         numpy.log(
             _pw._emission, out = _logpw, where = ( _pw._emission > 0.0 )
         )
         self._pw_fcall = lin_interp( _pw.llgrid, _logpw )
-        self._idx = find_nearest( self.lgrid, bound[-2] )
-        self._pw_fact = _pw._emission[self._idx]
-        
-        # modified black-body
-        self.gamma = -( expnt[-1] - 3 )
-        _bb_lnum = -self.gamma * _pw.llgrid
-        # normalized at 1/2 of total contribution
-        _bb_lnorm = numpy.log(
-            0.5 / ( (1./hc_k)**self.gamma * Gamma(self.gamma+1) * zeta(self.gamma+1) )
-        )
-        self._bb_fact_num = numpy.exp( _bb_lnorm + _bb_lnum[self._idx] )
-        self._bb_fcall = lin_interp(
-            _pw.llgrid,
-            _bb_lnorm + _bb_lnum 
-        )
-        self._bb_weight = lin_interp( self.lgrid, sigmoid( 
-            _pw.llgrid - _pw.lbound[-1], _pw.smooth, 
-            tol = kwargs.get('tol', 1.e-7) 
-        ))
+
+        # hot dust: black body switched off at bound[-2]
+        self.smooth = _pw.smooth
+        self._llb = _pw.lbound[-2]
+        _w = inv_sigmoid( _pw.llgrid - self._llb, self.smooth )
+        # the hot-dust term is negligible where its window is below 1e-12
+        _wh = _w > 1.e-12
+        self._llgrid, self._w_h = _pw.llgrid[_wh], _w[_wh]
+        self._l4_h, self._x0_h = self.lgrid[_wh]**-4, hc_k / self.lgrid[_wh]
         _ = self.set_params(TH)
         
     def set_params ( self, TH = None ) :
         changed = False
-        if TH is not None : 
+        if TH is not None :
+            if not TH > 0. :
+                raise RuntimeError( 'The hot-dust temperature TH must be positive.' )
             self.TH = TH
-            self._continuity = self._pw_fact / (
-                self._bb_fact_num *
-                self._bb_den( self.lgrid[self._idx] )
-            )
+            # normalisation of the hot dust to unit integral over ln(lambda)
+            _int = trap_int( self._llgrid, self._bbx( self._l4_h, self._x0_h ) * self._w_h )
+            if not ( numpy.isfinite( _int ) and _int > 0. ) :
+                raise RuntimeError( f'Cannot normalise the hot dust for TH = {TH}.' )
+            self._bbn = 1. / _int
             changed |= True
         return changed
             
-    def _bb_den ( self, ll ) :
-        return ( self.TH**self.gamma ) / ( safe_exp(
-            hc_k / ( self.TH * ll )
-        ) - 1.0 )
+    def _bbx ( self, l4, x0 ) :
+        """lambda L_lambda of a black body of temperature TH (arbitrary units),
+        from l4 = lambda**-4 and x0 = hc / lambda k [K]"""
+        x = x0 / self.TH
+        return l4 * numpy.exp( -x ) / -numpy.expm1( -x )
+
+    def _bb ( self, ll ) :
+        return self._bbx( ll**-4, hc_k / ll )
+
+    def warm ( self, ll ) :
+        """Warm-dust template"""
+        return numpy.exp( self._pw_fcall( numpy.log( ll ) ) )
+
+    def hot ( self, ll ) :
+        """Hot-dust template"""
+        return self._bbn * self._bb( ll ) * inv_sigmoid( numpy.log( ll ) - self._llb, self.smooth )
             
     def __call__ ( self, ll, **kwargs ) :
         _ = self.set_params(**kwargs)
-        logll = numpy.log(ll)
-        return numpy.exp(self._pw_fcall(logll)) + self._continuity * numpy.exp(
-            self._bb_fcall(logll)
-        ) * self._bb_den(ll) * self._bb_weight(ll)
+        return ( 1. - self.fhot ) * self.warm( ll ) + self.fhot * self.hot( ll )
 
 #######################################################################################
 # Radio Jets
@@ -312,25 +352,22 @@ class agn_jets () :
     def __init__ ( 
         self, lgrid, 
         RL = 1.e+4, theta_view = 0.0, 
-        LAD2500 = 1.e+44, 
-        sigma = 0.3, tol = 1.e-18
+        LAD2500 = 1.e+44,
+        tol = 1.e-18
     ) :
         self.lgrid = lgrid
         self.llgrid = numpy.log(lgrid)
-        # self.smooth = lambda x : gaussian_filter(
-        #     x, 0.3 / ((self.llgrid.max()-self.llgrid.min())/self.llgrid.size) * numpy.log(10.)
-        # )
         self._ngrid5GHz = clight['A/s']/(self.lgrid*5.e+9)
         self._view_fact30 = get_view_fact(numpy.radians(30.0))
         self._glorentz2 = numpy.sqrt(type(self).glorentz*type(self).glorentz-1)
         self._weight = ((1.e+6<self.lgrid)&(self.lgrid<1.e+10)).astype(float)
         self._fflat = (
-            2.0*inv_sigmoid(numpy.exp(
+            2.0*_inv_logistic(numpy.exp(
                 (-type(self).aflat-2.5)*( numpy.log(clight['A/s']) - self.llgrid - numpy.log(2.e+8))
             ), 1.0, tol )
         )
         self._fsteep = (
-            2.0*inv_sigmoid(numpy.exp(
+            2.0*_inv_logistic(numpy.exp(
                 (-type(self).asteep-2.5)*( numpy.log(clight['A/s']) - self.llgrid - numpy.log(2.e+8))
             ), 1.0, tol )
         )
@@ -388,8 +425,7 @@ class agn_xray () :
     def __init__ (
         self, lgrid,
         Lbol = 1.e+11, theta_view = 0.0,
-        norm = 'bolometric', isotropic = True,
-        sigma = 0.3
+        norm = 'bolometric', isotropic = True
     ) :
         
         self.lgrid = lgrid
@@ -397,9 +433,6 @@ class agn_xray () :
         self.El = Ang_to_keV(self.lgrid)
         self.norm = norm
         self.iso = isotropic
-        # self.smooth = lambda x : gaussian_filter(
-        #     x, 0.3 / ((self.llgrid.max()-self.llgrid.min())/self.llgrid.size) * numpy.log(10.)
-        # )
 
         if self.El.max() < 2. :
             raise RuntimeError( "Cannot build the X-ray spectrum for "
@@ -467,27 +500,67 @@ def agn_build_params ( **kwargs ) :
         'Lbol'       : kwargs.get('Lbol',       1.e+11),
         'theta_view' : kwargs.get('theta_view', 0.0   ),
         'delta'      : kwargs.get('delta',     -0.36  ),
-        'TH'         : kwargs.get('TH',      1500.    ),
+        'TH'         : kwargs.get('TH',       900.    ),
         'Delta'      : kwargs.get('Delta',      0.7   ),
         'EBV'        : kwargs.get('EBV',         .02  ),
         'RL'         : kwargs.get('RL',         1.e+4 ),
     }
 
 class Panchromatic () :
+    """Panchromatic AGN model: accretion disk, torus and polar dust, radio jets
+    and X-ray corona.
+
+    Parameters
+    ----------
+    lgrid : array-like
+        Wavelength grid [Angstrom].
+    Lbol, theta_view, delta, TH, Delta, EBV, RL : float
+        Free parameters (see ``agn_build_params``).
+    do_Xray : bool
+        Whether to build the X-ray corona.
+    fsc : float
+        Fraction of the disk light intercepted by the torus and the polar
+        dust that is scattered isotropically instead of absorbed.
+    N0 : float or None
+        Mean number of clouds on an equatorial line of sight of the clumpy
+        torus (Nenkova et al. 2008), which gives a soft torus edge.
+        ``None`` gives a sharp edge at theta_view = pi/2 - Delta.
+    fhot : float
+        Fraction of the torus re-emission carried by the hot dust.
+    tau_hot : float
+        Optical depth of the torus at 2e4 Angstrom to the hot-dust emission,
+        on lines of sight without a direct view of the inner torus.
+    eps_warm : float
+        Anisotropy of the warm torus emission: the emission towards
+        theta_view is proportional to P_esc(theta_view) + eps_warm
+        (``numpy.inf``: isotropic).
+    """
 
     def __init__ (
             self, lgrid,
             Lbol = 1.e+11, theta_view = 0.0, delta = -0.36,
-            TH = 1500.,
+            TH = 900.,
             Delta = 0.7, EBV = .02,
             RL = 1.e+4,
-            do_Xray = True
+            do_Xray = True,
+            fsc = 0.01, N0 = 10.,
+            fhot = 0.4, tau_hot = 2.7, eps_warm = 1.6
     ) :
+        if not 0. <= fsc < 1. :
+            raise ValueError( 'fsc must be in [0, 1).' )
+        if N0 is not None and not N0 > 1. :
+            raise ValueError( 'N0 must be None or larger than 1.' )
+        if not 0. <= fhot <= 1. :
+            raise ValueError( 'fhot must be in [0, 1].' )
+        if not tau_hot >= 0. :
+            raise ValueError( 'tau_hot must be non-negative.' )
+        if not eps_warm > 0. :
+            raise ValueError( 'eps_warm must be positive.' )
         self.lgrid = numpy.array( lgrid )
-        self.disk = agn_disk( self.lgrid )
+        self.disk = agn_disk( _LGRID, delta = delta )
         self.attn = agn_attenuation()
-        self.dust = agn_dust( self.lgrid, sigma=.2 )
-        self.jets = agn_jets( self.lgrid, sigma=.3 )
+        self.dust = agn_dust( _LGRID, fhot = fhot, sigma=.2 )
+        self.jets = agn_jets( self.lgrid )
         self.xray = None
         self.components = {
             'disk_int' : numpy.zeros_like( self.lgrid ),
@@ -498,6 +571,20 @@ class Panchromatic () :
         if do_Xray :
             self.xray = agn_xray( self.lgrid )
             self.components['xray_obs'] = numpy.zeros_like( self.lgrid )
+        self.fsc = fsc
+        self.N0 = N0
+        self.fhot, self.tau_hot, self.eps_warm = fhot, tau_hot, eps_warm
+        # Gauss-Legendre nodes in theta on [0, pi/2] (the weights include
+        # sin(theta)): averages over the sphere
+        _x, _w = numpy.polynomial.legendre.leggauss( 64 )
+        self._thg = 0.25 * numpy.pi * ( _x + 1. )
+        self._wthg = 0.25 * numpy.pi * _w * numpy.sin( self._thg )
+        self._vfg = get_view_fact( self._thg )
+        self._Dkey = None
+        # extinction curve on the disk template grid (for the energy budget)
+        self._kg = -0.4 * numpy.log(10.) * self.attn.curve( self.disk.lgrid )
+        self._Tkey = None
+        self._llc = None
         self.params = agn_build_params(
             Lbol = Lbol, theta_view = theta_view, delta = delta,
             TH = TH,
@@ -505,6 +592,15 @@ class Panchromatic () :
             RL = RL 
         )
         self.set_parameters( **self.params )
+
+    def _pesc ( self, theta, Delta ) :
+        """Probability of a direct view of the disk"""
+        if self.N0 is None :
+            return ( theta < 0.5*numpy.pi - Delta ).astype( float )
+        if Delta <= 0. :
+            return numpy.ones_like( theta )
+        return numpy.exp( -self.N0 * numpy.exp(
+            -( 0.5*numpy.pi - theta )**2 * numpy.log( self.N0 ) / ( Delta * Delta ) ) )
 
     def set_parameters (
             self,
@@ -516,12 +612,41 @@ class Panchromatic () :
     ) :
         LAD2500 = None
         if self.disk.set_params( Lbol = Lbol, theta_view = theta_view, delta = delta ) :
-            LAD2500 = self.disk(2500.) / self.disk.view_fact
+            LAD2500 = self.disk.iso( 2500. )
         self.dust.set_params( TH = TH )
         self.attn.set_params( Delta = Delta, EBV = EBV )
         self.jets.set_params( RL = RL, theta_view = theta_view, LAD2500 = LAD2500 )
         if self.xray is not None :
             self.xray.set_params( Lbol = Lbol )
+        # geometry (scalars): fraction of the disk luminosity escaping the
+        # torus, f1 = < v P >, and mean escape probability < P > over the sphere
+        if self._Dkey != self.attn.Delta :
+            self._Dkey = self.attn.Delta
+            if self.N0 is None :
+                self._f1 = self.attn.fact_trigonometric1
+                self._Pavg = 1. - numpy.sin( self.attn.Delta )
+            else :
+                Pg = self._pesc( self._thg, self.attn.Delta )
+                self._f1 = numpy.sum( self._wthg * self._vfg * Pg )
+                self._Pavg = numpy.sum( self._wthg * Pg )
+            theta_view = self.disk.theta_view
+        if theta_view is not None :
+            self._P = self._pesc( numpy.asarray( self.disk.theta_view ), self.attn.Delta )
+            # anisotropy of the warm torus emission (unit mean over the sphere)
+            self._aw = ( 1. if numpy.isinf( self.eps_warm ) else
+                         ( self._P + self.eps_warm ) / ( self._Pavg + self.eps_warm ) )
+        # mean transmission of the polar dust over the disk spectrum
+        if self._Tkey != ( self.attn.EBV, self.disk.delta ) :
+            if self._Tkey is None or self._Tkey[0] != self.attn.EBV :
+                self._Tg = numpy.exp( self.attn.EBV * self._kg )
+            self._Tkey = ( self.attn.EBV, self.disk.delta )
+            self._Tavg = trap_int( self.disk.llgrid, self.disk._emission * self._Tg )
+        # fractions of Lbol absorbed by the torus and by the polar dust
+        self._ftor = ( 1. - self.fsc ) * ( 1. - self._f1 )
+        self._fpol = ( 1. - self.fsc ) * self._f1 * ( 1. - self._Tavg )
+        # dust seen at theta_view: warm torus and polar dust, hot torus
+        self._cpw = self._ftor * ( 1. - self.fhot ) * self._aw + self._fpol
+        self._cbb = self._ftor * self.fhot
         self.params.update( **{
             k : v
             for k, v in locals().items()
@@ -530,16 +655,59 @@ class Panchromatic () :
         } )
         return;
 
+    def _prepare ( self, ll ) :
+        """Cache the parameter-independent factors on the wavelength grid ll"""
+        self._llc = numpy.array( ll, dtype = float )
+        lnl = numpy.log( self._llc )
+        self._lnl = lnl
+        self._Skey = None
+        self._k = -0.4 * numpy.log(10.) * self.attn.curve( self._llc )
+        self._Ekey = None
+        self._pw = numpy.exp( self.dust._pw_fcall( lnl ) )
+        w = inv_sigmoid( lnl - self.dust._llb, self.dust.smooth )
+        self._wh = w > 1.e-12
+        self._hw = w[ self._wh ]
+        self._hl4, self._hx0 = self._llc[ self._wh ]**-4, hc_k / self._llc[ self._wh ]
+        self._Hkey = None
+        # optical depth of the torus to the hot-dust emission, in units of its
+        # value at 2e4 Angstrom (extinction curve of the polar dust)
+        self._kh = self.attn.curve( self._llc[ self._wh ] ) / self.attn.curve( 2.e+4 )
+        self._Akey = None
+        
     def __call__ ( self, ll, **kwargs ) :
         self.set_parameters( **kwargs )
-        self.components['disk_int'] = self.disk( ll )
-        self.components['disk_obs'] = self.attn.attenuation(
-            ll, theta_view = self.disk.theta_view ) * self.components['disk_int']
-        self.components['dust_obs'] = self.dust( ll ) * trap_int(
-            ll, self.components['disk_int'] / ( self.disk.view_fact * ll ) * (
-                ( 1 - self.attn.Av) * self.attn.fact_trigonometric1 +
-                self.attn.fact_trigonometric2 )
-        )
+        if not ( ll is self._llc or ( self._llc is not None and
+                                      ll.shape == self._llc.shape and
+                                      numpy.array_equal( ll, self._llc ) ) ) :
+            self._prepare( ll )
+        # disk (shape depends on delta only)
+        if self._Skey != self.disk.delta :
+            self._Skey = self.disk.delta
+            ret1 = self.disk._fcall( self._lnl )
+            self._S = numpy.where( ret1 > _LOGTINY, numpy.exp( ret1 ), 0. )
+        # polar-dust transmission (depends on EBV only)
+        if self._Ekey != self.attn.EBV :
+            self._Ekey = self.attn.EBV
+            self._T = numpy.exp( self.attn.EBV * self._k )
+        iso = self.disk.Lbol * self._S
+        self.components['disk_int'] = self.disk.view_fact * iso
+        self.components['disk_obs'] = iso * (
+            self.disk.view_fact * self._P * self._T + self.fsc * ( 1. - self._f1 * self._T ) )
+        # dust
+        D = self.dust
+        if self._Hkey != D.TH :
+            self._Hkey = D.TH
+            self._hot = D._bbn * D._bbx( self._hl4, self._hx0 ) * self._hw
+        if self._Akey != ( self._P.item(), self._Pavg ) :
+            self._Akey = ( self._P.item(), self._Pavg )
+            # escape of the hot-dust emission: unobscured with probability P,
+            # through the torus otherwise; unit mean over the sphere
+            E = numpy.exp( -self.tau_hot * self._kh )
+            self._ah = ( self._P + ( 1. - self._P ) * E ) / numpy.maximum(
+                self._Pavg + ( 1. - self._Pavg ) * E, numpy.finfo( float ).tiny )
+        dust = self._cpw * self._pw
+        dust[ self._wh ] += self._cbb * self._ah * self._hot
+        self.components['dust_obs'] = dust * self.disk.Lbol
         self.components['jets_obs'] = self.jets( ll )
         if self.xray is not None :
             self.components['xray_obs'] = self.xray( ll )
@@ -559,4 +727,3 @@ class Panchromatic () :
         return self.__call__( *args, **kwargs )
         
 #######################################################################################
-

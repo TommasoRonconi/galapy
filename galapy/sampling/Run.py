@@ -68,7 +68,7 @@ class PipelineState :
             bands, fluxes, errors, uplims, filter_args, params,
             sfh_model    = 'insitu', ssp_lib = 'parsec22.NT',
             do_Radio     = False, do_Xray = False, do_AGN = False,
-            agn_model    = 'Panchromatic',
+            agn_model    = 'Panchromatic', agn_kwargs = {},
             noise_model  = None, noise_params = {},
             gxy_kwargs   = {}, noise_kwargs = {}, filter_kwargs = {},
             loglikelihood = None, aux_data = None
@@ -93,7 +93,7 @@ class PipelineState :
                           do_Radio = do_Radio,
                           do_Xray  = do_Xray,
                           do_AGN   = do_AGN,
-                          agn      = { 'model' : agn_model },
+                          agn      = { **agn_kwargs, 'model' : agn_model },
                           **gxy_kwargs )
         noise = None
         if noise_model is not None :
@@ -137,7 +137,7 @@ class PipelineState :
 def initialize ( bands, fluxes, errors, uplims, filter_args, params,
                  sfh_model = 'insitu', ssp_lib = 'parsec22.NT',
                  do_Radio = False, do_Xray = False, do_AGN = False,
-                 agn_model = 'Panchromatic',
+                 agn_model = 'Panchromatic', agn_kwargs = {},
                  noise_model = None, noise_params = {},
                  gxy_kwargs = {}, noise_kwargs = {}, filter_kwargs = {},
                  loglikelihood = None, aux_data = None ) :
@@ -155,6 +155,7 @@ def initialize ( bands, fluxes, errors, uplims, filter_args, params,
         sfh_model    = sfh_model,   ssp_lib      = ssp_lib,
         do_Radio     = do_Radio,    do_Xray      = do_Xray,
         do_AGN       = do_AGN,      agn_model    = agn_model,
+        agn_kwargs   = agn_kwargs,
         noise_model  = noise_model,
         noise_params = noise_params, gxy_kwargs  = gxy_kwargs,
         noise_kwargs = noise_kwargs, filter_kwargs = filter_kwargs,
@@ -1039,6 +1040,10 @@ def _expand_hyperpar ( hyperpar ) :
                 ssp_lib           = mv.get( 'ssp_lib',   getattr( hyperpar, 'ssp_lib', 'parsec22.NT' ) ),
                 do_AGN            = mv.get( 'do_AGN',    hyperpar.do_AGN   ),
                 agn_model         = mv.get( 'agn_model', agn_model ),
+                # default kept for backward compatibility (version<=v0.6.3):
+                # parameter files without an ``agn_kwargs`` entry
+                agn_kwargs        = mv.get( 'agn_kwargs',
+                                            getattr( hyperpar, 'agn_kwargs', {} ) ),
                 do_Radio          = mv.get( 'do_Radio',  hyperpar.do_Radio ),
                 do_Xray           = mv.get( 'do_Xray',   hyperpar.do_Xray  ),
                 noise_model       = mv.get( 'noise_model',      hyperpar.noise_model      ),
@@ -1105,6 +1110,7 @@ def _catalogue_worker ( job ) :
         do_Xray      = job.do_Xray,
         do_AGN       = job.do_AGN,
         agn_model    = job.agn_model,
+        agn_kwargs   = getattr( job, 'agn_kwargs', {} ),
         noise_model  = job.noise_model,
         noise_params = job.noise_parameters,
         gxy_kwargs   = { 'lstep' : job.lstep,
@@ -1259,6 +1265,7 @@ def _run () :
             do_Xray      = job.do_Xray,
             do_AGN       = job.do_AGN,
             agn_model    = job.agn_model,
+            agn_kwargs   = getattr( job, 'agn_kwargs', {} ),
             noise_model  = job.noise_model,
             noise_params = job.noise_parameters,
             gxy_kwargs   = { 'lstep' : job.lstep,
@@ -1441,8 +1448,8 @@ method_uplims = 'chi2'
 aux_data = None
 
 # Model variants to test on each source (optional).
-# Each dict may override any of: sfh_model, do_AGN, agn_model, do_Radio,
-# do_Xray, ssp_lib, noise_model, noise_parameters, noise_kwargs, and/or
+# Each dict may override any of: sfh_model, do_AGN, agn_model, agn_kwargs,
+# do_Radio, do_Xray, ssp_lib, noise_model, noise_parameters, noise_kwargs, and/or
 # galaxy_parameters (a patch dict merged on top of the shared parameters
 # defined below).
 # If absent or empty, a single model (the shared configuration) is run.
@@ -1574,6 +1581,19 @@ do_AGN = False
 #                    provides a self-consistent and multi-wavelength model
 #                    accounting for all the AGN building blocks, including radio-jets
 agn_model = '{4:s}'
+
+# Keyword options of the AGN model (leave empty for the defaults).
+# For 'Panchromatic' (default values in brackets):
+# - 'fsc'      : fraction of the disk light intercepted by the torus and the
+#                polar dust that is scattered instead of absorbed [0.01]
+# - 'N0'       : mean number of torus clouds on an equatorial line of sight,
+#                None for a sharp torus edge [10.]
+# - 'fhot'     : fraction of the torus re-emission carried by the hot dust [0.4]
+# - 'tau_hot'  : torus optical depth at 2e4 Angstrom to the hot-dust emission [2.7]
+# - 'eps_warm' : anisotropy of the warm torus emission (larger is more
+#                isotropic) [1.6]
+# e.g. agn_kwargs = {{ 'fsc' : 0.03, 'N0' : None }}
+agn_kwargs = {{}}
 
 # Sub-sampling of the wavelength grid.
 # If lstep is an integer it will consider a wavelength grid entry every lstep values.
@@ -1976,7 +1996,7 @@ def _generate_parameter_file () :
     'agn.Lbol'       : ( [+6.5, +14.5], True ),
     'agn.theta_view' : ( [0.0, 1.57], False ),
     'agn.delta'      : ( [-1, +1], False ),
-    'agn.TH'         : ( [+2, +4], True ),
+    'agn.TH'         : 900.,    # hot-dust temperature [K]
     'agn.Delta'      : ( [0.0, 1.57], False ),
     'agn.EBV'        : ( [-3, +0], True ),
     'agn.RL'         : ( [+2, +4], True ),

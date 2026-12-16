@@ -362,6 +362,14 @@ class TestLoglikelihood:
         ll    = Run.loglikelihood(par, state)
         assert isinstance(float(ll), float)
 
+    def test_agn_kwargs_reach_the_model(self):
+        state = _init(do_AGN=True, agn_model='Panchromatic',
+                      agn_kwargs={'fsc': 0.03, 'N0': None},
+                      extra_params=PANCHROMATIC_PARAMS)
+        core = state.model.agn.core
+        assert core.fsc == 0.03
+        assert core.N0 is None
+
 
 # ===========================================================================
 # Logprob (prior-bounded loglikelihood)
@@ -722,6 +730,20 @@ class TestExpandHyperpar:
     def test_agn_model_top_level_propagates(self):
         jobs = _expand_hyperpar(_make_hyperpar(do_AGN=True, agn_model='Fritz2006'))
         assert jobs[0].agn_model == 'Fritz2006'
+
+    def test_agn_kwargs_top_level_and_override(self):
+        models = [dict(do_AGN=True), dict(do_AGN=True, agn_kwargs={'N0': None})]
+        jobs = _expand_hyperpar(_make_hyperpar(agn_kwargs={'fsc': 0.03}, models=models))
+        assert jobs[0].agn_kwargs == {'fsc': 0.03}
+        assert jobs[1].agn_kwargs == {'N0': None}
+        assert jobs[0].run_id != jobs[1].run_id
+
+    def test_missing_agn_kwargs_defaults_to_empty(self):
+        hp = _make_hyperpar(do_AGN=True)
+        # kept for backward compatibility (version<=v0.6.3): a parameter
+        # file without agn_kwargs
+        assert not hasattr(hp, 'agn_kwargs')
+        assert _expand_hyperpar(hp)[0].agn_kwargs == {}
 
     def test_model_override_agn_model(self):
         models = [dict(do_AGN=True, agn_model='Fritz2006'),

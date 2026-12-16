@@ -27,7 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     recommended for fitting. It sums an accretion disc (piecewise power law
     with a big-blue-bump modification `delta` and a viewing-angle dependence
     `theta_view`), its attenuation by the torus (half-aperture `Delta`,
-    extinction `EBV`), the hot-dust torus emission (temperature `TH`), radio
+    extinction `EBV`), the dust emission of the torus and of the polar dust
+    (hot-dust temperature `TH`), radio
     jets (radio loudness `RL`) and, when `do_Xray = True`, the X-ray corona
     normalised through a bolometric correction. All the components scale
     with the bolometric luminosity `Lbol`, in solar luminosities (default
@@ -77,6 +78,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   warning. `Test_Gxy.py` (previously imports only) checks `GXY.get_fAGN` for
   no AGN, Fritz2006, and Panchromatic at known `Lbol / L_stellar` ratios.
 
+- `Panchromatic`: five options, fixed during a fit.
+  - `fsc` (default 0.01) is the fraction of the disk light intercepted by the
+    torus and the polar dust that is scattered isotropically into every line
+    of sight. A type-2 view (88.6°) then shows at 2500 Å about 0.3% of the
+    disk emission of a type-1 view (30°), for `Delta` = 40° and `EBV` = 0.02;
+    the scattered light is 0.2–0.5% of the unattenuated direct disk,
+    increasing with `EBV`, as in heavily reddened quasars (mean 0.26%, range
+    0.02–1.5%; Stepney et al. 2026). It is taken from the energy re-emitted
+    by the dust.
+  - `N0` (default 10) softens the edge of the torus with the escape
+    probability of a clumpy torus (Nenkova et al. 2008),
+    P = exp[−N0 exp(−(π/2 − θ)² ln N0 / Δ²)], equal to e^−1 at θ = π/2 − Δ,
+    so that the observed disk changes continuously with `theta_view` and
+    `Delta`. `N0 = None` restores the sharp edge.
+  - `fhot` (default 0.4), `tau_hot` (default 2.7) and `eps_warm` (default
+    1.6) set the hot-dust share of the torus emission and the anisotropy of
+    the torus emission (see *Changed*); `eps_warm = numpy.inf` makes the
+    warm torus emission isotropic.
+- `galapy-fit`: new `agn_kwargs` parameter-file option, a dictionary of
+  keyword options passed to the AGN model (e.g. `fsc`, `N0`, `fhot`,
+  `tau_hot`, `eps_warm` for `Panchromatic`). It can be overridden per entry
+  of the `models` list. `initialize` and `PipelineState.initialize` take the
+  same `agn_kwargs` argument. The generated parameter files set
+  `agn_kwargs = {}` and list the Panchromatic options.
+
 ### Changed
 - **Breaking:** `GXY(do_AGN = True)` now builds a `Panchromatic` AGN by
   default (`agn = None` resolves to `{'model' : 'Panchromatic'}`). The
@@ -102,6 +128,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `[6.5, 14.5]` (log L☉) in both `gxy_params_defaults` and the
   `galapy-genparams` template — the same physical range as the former
   `[40, 48]` in erg/s.
+- `Panchromatic` dust emission. The disk luminosity absorbed by the torus
+  and the one absorbed by the polar dust are re-emitted separately:
+  - the torus re-emits as warm dust (the mid-IR power law) plus hot dust, a
+    black body at `TH` carrying the fraction `fhot` of the torus emission and
+    switched off at 4×10^5 Å [40 μm]. `TH` therefore changes mostly the
+    near-IR: over 800–2000 K the dust beyond 2×10^5 Å changes by less than
+    0.02 dex;
+  - the torus emission is anisotropic. The hot dust is seen unobscured on
+    lines of sight with a direct view of the inner torus (probability
+    P(θ)), and through the torus, with optical depth `tau_hot` at 2×10^4 Å
+    scaled with the polar-dust extinction curve, on the others. The warm
+    torus emission is proportional to P(θ) + `eps_warm`. Both factors have
+    unit mean over the sphere, so the energy is conserved. For `Delta` =
+    40° and `EBV` = 0, the type-1 (39°) over type-2 (75°) emission is about
+    20 at 2×10^4 Å and 1.4 at 1.5×10^5 Å, as measured by Hönig et al.
+    (2011);
+  - the polar dust re-emits as warm dust, isotropically: reddened AGN no
+    longer gain near-IR hot dust.
+
+  `fhot`, `tau_hot`, `eps_warm` and the default `TH` = 900 K are calibrated
+  on the type-1 quasar template of Lyu & Rieke (2017, 0.11 dex rms over
+  1.5×10^4–3×10^5 Å) and on the anisotropy of Hönig et al. (2011). `TH`
+  previously set the far-IR grey body, where it had almost no effect, and
+  leaked into the near-IR through the smoothing window. The generated
+  parameter files fix `agn.TH` to 900 K, and its default prior in
+  `gxy_params_defaults` is log10 `TH` in [2.9, 3.3] (about 800–2000 K)
+  instead of [2, 4].
+- `Panchromatic`: the transitions between the power-law regimes of the disk
+  and of the dust are smooth steps with the same central slope as before but
+  Gaussian tails (`scipy.special.ndtr`), which vanish faster than any power
+  law: a regime no longer leaks into the others and no truncation is needed.
+- `Panchromatic`: the disk and dust templates and the energy-budget integrals
+  are built on an internal wavelength grid (10^−3–10^12 Å, 2001 points), and
+  the factors that do not depend on the parameters are cached for each
+  evaluation grid. A call with unchanged parameters is about 3× faster. The
+  disk normalisation no longer depends on the caller's grid; the radio
+  emission, normalised to the disk at 2500 Å, changes accordingly (by up to
+  2%, depending on the grid).
 - `galapy.analysis.plot`: text and mathematics are typeset in a Times serif
   font (`font.family = 'serif'`, first available among Times New Roman,
   Times, Nimbus Roman, Liberation Serif and STIX, falling back to DejaVu
@@ -113,13 +177,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Panchromatic`: the smoothing kernel of the jets and X-ray components is a
   method rather than a lambda stored as an instance attribute; lambdas cannot
   be pickled, which a model shipped to spawned worker processes requires.
-- `Panchromatic` dust emission: beyond 40 μm the template is a modified black
-  body with emissivity index β = 1.5 (Mullaney et al. 2011), i.e.
-  λL_λ ∝ λ^(α−3) / (e^(hc/λkT) − 1) with α = −2.5. The code used α = −1.5,
-  the exponent of F_ν rather than of νF_ν, which corresponds to β = 0.5: the
-  far-IR emission fell too slowly. For the same absorbed energy, λL_λ of the
-  dust is now lower by ×0.92 at 40 μm, ×0.49 at 100 μm, ×0.19 at 250 μm and
-  ×0.10 at 500 μm, and correspondingly higher in the mid-IR (up to ×1.13).
+- `Panchromatic` dust emission: above 4×10^5 Å [40 μm] λL_λ decreases as
+  λ^−4.5, the Rayleigh–Jeans tail of a modified black body with emissivity
+  index β = 1.5 (Mullaney et al. 2011). The code used the exponent of F_ν
+  instead of that of νF_ν, i.e. β = 0.5, and the far-IR decreased too slowly.
+  The grey body was also joined to half of the mid-IR power law at 4×10^5 Å;
+  the join is now continuous.
+- `Panchromatic` energy budget: the dust template integrated to 1.11–1.35
+  (depending on `TH`) instead of 1, so the dust re-emitted more than the disk
+  luminosity absorbed by the torus and the polar dust. The template is now
+  normalised, and the absorbed luminosity is integrated on an internal
+  wavelength grid rather than on the caller's (it depended on the grid and on
+  `lstep`): the luminosity leaving the AGN equals `Lbol`.
+- `Panchromatic` polar-dust extinction: the Prévot et al. (1984) SMC table is
+  E(λ−V)/E(B−V) but was used as A_λ/E(B−V), so there was no extinction above
+  5292 Å. R_V = 2.74 (Gordon et al. 2003) is now added. Below 1275 Å the curve
+  was extrapolated linearly in log λ (A_λ/E(B−V) = 125 at 12.5 Å); it now
+  rolls over smoothly to a constant 24, of the order of the values of SMC dust
+  models between 700 and 1000 Å. Above
+  5291 Å it follows the SMC dust-model curve used by CIGALE (Yang et al. 2022).
+- `Panchromatic`: `delta` had no effect on the disk; it now changes the slope
+  of the disk between 1250 and 5×10^4 Å, as documented.
+- `Panchromatic`: type-2 SEDs had steps at 7960 Å (+0.07 dex) and 15900 Å
+  (+0.5 dex, up to +2 dex at `TH` = 10^4 K), where the windows between the
+  regimes of the dust template were truncated below 10^−7.
 - `Panchromatic` X-ray emission: the 2–10 keV bolometric correction
   K_X(L_bol) of Duras et al. (2020, Eq. 2) used b = 11.48, the value of their
   fit as a function of L_X (Eq. 3), instead of b = 11.93. K_X was too large
@@ -178,11 +259,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (version<=vX.Y.Z)`, with the last release that needs it, so that it can be
   reviewed for removal. The tests comparing the built-in likelihood with its
   formula up to v0.6.2 are removed (`tests/Test_Likelihood.py`).
-- Tests: the Panchromatic reference emission in `Test_Agn.py` is recomputed
-  for the corrected dust slope and bolometric correction; new tests check
-  K_X against Duras et al. (2020, Eq. 2), the Rayleigh–Jeans slope of the
-  dust emission (λL_λ ∝ λ^−4.5 for β = 1.5) and that the default `fAGN`
-  priors stay below 1 (`Test_Run.py`).
+- Tests: the Panchromatic reference emission in `Test_Agn.py` is recomputed;
+  new tests check K_X against Duras et al. (2020, Eq. 2), the Rayleigh–Jeans
+  slope of the dust emission (λL_λ ∝ λ^−4.5 for β = 1.5), energy
+  conservation over all directions (integrated over the sphere
+  independently of the model's own quadrature), that a type-2 view of the
+  disk is scattered light only, the anisotropy of the dust emission, that
+  `EBV` does not change the hot dust, that `TH` changes only the near-IR, the
+  validation of the options, that cached and freshly built models agree for
+  any sequence of parameter changes, the effect of `delta`,
+  A_V/E(B−V) = R_V, the absence of steps in the spectrum, the continuity of
+  the observed disk across the torus edge, the independence of disk and dust
+  from the caller's grid, and that the default `fAGN` priors stay below 1
+  (`Test_Run.py`). `Test_Run.py` checks that `agn_kwargs` reaches the AGN
+  model, its per-variant override, and its default for parameter files
+  without it.
 
 ## [0.6.3] - 2026-12-07
 

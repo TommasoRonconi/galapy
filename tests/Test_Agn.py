@@ -38,6 +38,7 @@ from galapy import ActiveGalacticNucleus as gpagn
 from galapy.AGN_core.Fritz2006 import Fritz2006, find_template_par, agn_build_params
 from galapy.AGN_core.Panchromatic import Panchromatic
 from galapy.internal.constants import Ang_to_keV, Lsun
+from galapy.internal.utils import trap_int
 
 # Shared lgrid used throughout
 _LGRID = np.logspace(0, 10, 500)
@@ -274,13 +275,13 @@ def test_agn_panchromatic_emission ( agn_pan ) :
     assert em.shape == ll.shape
     assert not np.any( np.isnan( em ) )
     assert np.all( em >= 0. )
-    expected = np.array( [ 1.52054800e+09, 5.29591886e+08, 1.68958579e+08,
-                            5.11816193e+07, 1.22008361e+07, 5.98938960e+06,
-                            1.13207015e+07, 1.85147815e+07, 7.55356380e+06,
-                            1.24909433e+06, 2.22776572e+05, 6.40584552e+04,
-                            7.51189312e+04, 3.36694345e+04, 3.90713580e+03,
-                            2.60286472e+03, 8.06297606e+02, 1.93089306e+02,
-                            4.37826047e+01, 9.47538229e+00 ] )
+    expected = np.array( [ 1.52054795e+09, 5.29592971e+08, 1.69660787e+08,
+                            5.69681823e+07, 2.01089545e+07, 1.35886582e+07,
+                            1.68292720e+07, 1.97839481e+07, 7.11542884e+06,
+                            1.09873489e+06, 2.62015210e+05, 1.68287087e+05,
+                            4.81403642e+04, 2.52034728e+04, 3.69741700e+03,
+                            2.54972278e+03, 7.89987987e+02, 1.89183639e+02,
+                            4.28970029e+01, 9.28372133e+00 ] )
     np.testing.assert_allclose( em, expected, rtol = 1e-5 )
 
 
@@ -297,14 +298,232 @@ def test_panchromatic_xray_bolometric_correction () :
 
 def test_panchromatic_dust_rayleigh_jeans_slope () :
 
-    """Far-IR dust emission: a modified black body with emissivity index
-    beta = 1.5 (Mullaney et al. 2011), so that in the Rayleigh-Jeans regime
-    lambda L_lambda is proportional to lambda**-(3 + beta)."""
+    """Far-IR dust emission: beyond 4e5 Angstrom it decreases as the
+    Rayleigh-Jeans tail of a modified black body with emissivity index
+    beta = 1.5 (Mullaney et al. 2011), lambda L_lambda ~ lambda**-(3 + beta)."""
 
     core = Panchromatic( _LGRID, do_Xray = False )
-    ll = np.array( [ 1.e+7, 2.e+7 ] )   # hc / (lambda k T_H) << 1 at T_H = 1500 K
+    ll = np.array( [ 1.e+7, 2.e+7 ] )
     lL = core.dust( ll )
     slope = np.log( lL[1] / lL[0] ) / np.log( ll[1] / ll[0] )
     assert slope == pytest.approx( -4.5, abs = 0.02 )
 
-    
+
+def _panchromatic_energy_out ( core, ll ) :
+    """Luminosity leaving the AGN in all directions, in units of Lbol: disk
+    (direct and scattered) and dust emission integrated over ln(lambda) and
+    averaged over the sphere. The average over theta uses Gauss-Legendre
+    nodes on each side of the sharp torus edge, independently of the
+    quadrature of the model."""
+    edge = 0.5 * np.pi - core.attn.Delta
+    x, w = np.polynomial.legendre.leggauss( 64 )
+    lnl, out = np.log( ll ), 0.
+    for a, b in ( ( 0., edge ), ( edge, 0.5 * np.pi ) ) :
+        if b <= a :
+            continue
+        theta = a + 0.5 * ( b - a ) * ( x + 1. )
+        for t, wt in zip( theta, 0.5 * ( b - a ) * w * np.sin( theta ) ) :
+            core( ll, theta_view = t )
+            out += wt * trap_int( lnl, core.components['disk_obs'] +
+                                  core.components['dust_obs'] )
+    return out / core.disk.Lbol
+
+
+@pytest.mark.parametrize( 'kwargs', [
+    {}, { 'EBV' : 1. }, { 'Delta' : 0. }, { 'Delta' : 1.4 }, { 'Delta' : 0.5 * np.pi },
+    { 'N0' : None }, { 'N0' : None, 'Delta' : 1.4 }, { 'fsc' : 0. },
+    { 'fhot' : 0. }, { 'fhot' : 1. }, { 'TH' : 800. }, { 'TH' : 2000. },
+    { 'delta' : 0.5 },
+] )
+def test_panchromatic_energy_conservation ( kwargs ) :
+
+    """The disk light absorbed by the torus and the polar dust is re-emitted
+    by the dust: the luminosity leaving the AGN in all directions equals
+    Lbol."""
+
+    ll = np.logspace( -3, 12, 10000 )
+    core = Panchromatic( ll, Lbol = _LBOL_LSOL, do_Xray = False, **kwargs )
+    assert _panchromatic_energy_out( core, ll ) == pytest.approx( 1., abs = 2.e-4 )
+
+
+def test_panchromatic_type2_disk_is_scattered_light () :
+
+    """Behind a sharp-edged torus only the scattered light of the disk is
+    observed; with the soft edge the type-2 disk is below 1% of the type-1
+    disk at 2500 Angstrom."""
+
+    ll = np.array( [ 2000., 2500., 3000. ] )
+    core = Panchromatic( ll, do_Xray = False, N0 = None, Delta = np.radians( 40. ),
+                         theta_view = np.radians( 75. ) )
+    core( ll )
+    scattered = core.fsc * core.disk.iso( ll ) * ( 1. - core._f1 * core.attn._Av( ll ) )
+    np.testing.assert_allclose( core.components['disk_obs'], scattered, rtol = 1.e-6 )
+    soft = Panchromatic( ll, do_Xray = False, Delta = np.radians( 40. ) )
+    type1 = ( soft( ll, theta_view = np.radians( 30. ) ), soft.components['disk_obs'][1] )[1]
+    type2 = ( soft( ll, theta_view = np.radians( 88.6 ) ), soft.components['disk_obs'][1] )[1]
+    assert type2 < 1.e-2 * type1
+
+
+def test_panchromatic_dust_anisotropy () :
+
+    """The hot dust is seen mostly through the torus opening: type-1 (39 deg)
+    over type-2 (75 deg) dust emission is large at 2e4 Angstrom and close to
+    one in the mid-IR (Hoenig et al. 2011)."""
+
+    ll = np.array( [ 2.e+4, 1.5e+5 ] )
+    core = Panchromatic( ll, do_Xray = False, Delta = np.radians( 40. ) )
+    type1 = ( core( ll, theta_view = np.radians( 39. ) ), core.components['dust_obs'].copy() )[1]
+    type2 = ( core( ll, theta_view = np.radians( 75. ) ), core.components['dust_obs'].copy() )[1]
+    ratio = type1 / type2
+    assert ratio[0] > 10.
+    assert 1.1 < ratio[1] < 2.
+
+
+def test_panchromatic_polar_dust_feeds_warm_dust () :
+
+    """The energy absorbed by the polar dust is re-emitted by warm dust: the
+    near-IR hot dust does not change with E(B-V), the mid-IR does."""
+
+    ll = np.array( [ 2.e+4, 2.3e+5 ] )
+    core = Panchromatic( ll, do_Xray = False, theta_view = np.radians( 39. ) )
+    clear = ( core( ll, EBV = 0. ), core.components['dust_obs'].copy() )[1]
+    red = ( core( ll, EBV = 1. ), core.components['dust_obs'].copy() )[1]
+    assert red[0] / clear[0] == pytest.approx( 1., abs = 0.01 )
+    assert red[1] / clear[1] > 2.
+
+
+def test_panchromatic_hot_dust_temperature () :
+
+    """TH sets the near-IR hot dust, not the mid- and far-IR."""
+
+    ll = np.array( [ 1.e+4, 2.3e+5, 2.e+6 ] )
+    core = Panchromatic( ll, do_Xray = False, theta_view = np.radians( 33. ) )
+    dust = { TH : ( core( ll, TH = TH ), core.components['dust_obs'].copy() )[1]
+             for TH in ( 800., 1000., 1500., 2000. ) }
+    assert dust[1500.][0] > 10. * dust[1000.][0]
+    for TH in ( 800., 1500., 2000. ) :
+        assert np.abs( np.log10( dust[TH][1:] / dust[1000.][1:] ) ).max() < 0.02
+
+
+def test_panchromatic_invalid_options () :
+
+    """Options outside their physical range are rejected."""
+
+    for kwargs in ( { 'fsc' : 1. }, { 'N0' : 1. }, { 'fhot' : 1.5 },
+                    { 'tau_hot' : -1. }, { 'eps_warm' : 0. } ) :
+        with pytest.raises( ValueError ) :
+            Panchromatic( _LGRID, do_Xray = False, **kwargs )
+    with pytest.raises( RuntimeError ) :
+        Panchromatic( _LGRID, do_Xray = False, TH = 0. )
+
+
+def test_panchromatic_isotropic_warm_dust () :
+
+    """Without hot dust and with eps_warm = inf the dust emission is
+    isotropic and has the shape of the warm-dust template, normalised to the
+    luminosity absorbed by the torus and the polar dust."""
+
+    ll = np.logspace( 3, 8, 300 )
+    core = Panchromatic( ll, do_Xray = False, fhot = 0., eps_warm = np.inf )
+    dust = [ ( core( ll, theta_view = t ), core.components['dust_obs'].copy() )[1]
+             for t in ( 0.1, 1.5 ) ]
+    expected = core.disk.Lbol * ( 1. - core.fsc ) * ( 1. - core._f1 * core._Tavg ) * core.dust.warm( ll )
+    for d in dust :
+        np.testing.assert_allclose( d, expected, rtol = 1.e-12 )
+
+
+def test_panchromatic_cache () :
+
+    """Any sequence of parameter changes, through set_parameters or the call,
+    on alternating wavelength grids, gives the disk and dust emission of a
+    model built from scratch with the same parameters."""
+
+    rng = np.random.default_rng( 1 )
+    grids = ( _LGRID, np.logspace( -2, 11, 777 ) )
+    bounds = { 'Lbol' : ( 9., 13. ), 'theta_view' : ( 0., 0.5 * np.pi ),
+               'delta' : ( -1., 1. ), 'TH' : ( 800., 2000. ), 'Delta' : ( 0., 0.5 * np.pi ),
+               'EBV' : ( 0., 1. ), 'RL' : ( 1.e+2, 1.e+4 ) }
+    core = Panchromatic( grids[0], do_Xray = False )
+    params = dict( core.params )
+    for step in range( 40 ) :
+        keys = rng.choice( list( bounds ), size = rng.integers( 1, 4 ), replace = False )
+        new = { k : rng.uniform( *bounds[k] ) for k in keys }
+        if 'Lbol' in new :
+            new['Lbol'] = 10.**new['Lbol']
+        params.update( new )
+        ll = grids[ step % 2 ]
+        if rng.integers( 2 ) :
+            core.set_parameters( **new )
+            core( ll )
+        else :
+            core( ll, **new )
+        ref = Panchromatic( ll, do_Xray = False, **params )
+        ref( ll )
+        for key in ( 'disk_int', 'disk_obs', 'dust_obs' ) :
+            np.testing.assert_allclose( core.components[key], ref.components[key],
+                                        rtol = 1.e-10, atol = 0. )
+
+
+def test_panchromatic_delta_changes_disk () :
+
+    """delta changes the slope of the disk between 1250 and 5e4 Angstrom."""
+
+    core = Panchromatic( _LGRID, do_Xray = False )
+    ll = np.array( [ 1500., 4000. ] )
+    before = core.disk.iso( ll )
+    core.set_parameters( delta = 0.5 )
+    after = core.disk.iso( ll )
+    assert after[1] / after[0] > 1.5 * before[1] / before[0]
+
+
+def test_panchromatic_polar_dust_extinction () :
+
+    """A_lambda / E(B-V) of the SMC is R_V = 2.74 at V and positive in the
+    near-IR."""
+
+    core = Panchromatic( _LGRID, do_Xray = False, EBV = 1. )
+    T = core.attn._Av( np.array( [ 5291., 2.2e+4 ] ) )
+    assert T[0] == pytest.approx( 10.**( -0.4 * 2.74 ), rel = 1.e-6 )
+    assert 0. < T[1] < 0.9
+
+
+@pytest.mark.parametrize( 'kwargs', [
+    { 'theta_view' : 1.546 }, { 'theta_view' : 1.546, 'TH' : 2000. },
+    { 'Delta' : 0.5 * np.pi }, { 'EBV' : 1. },
+] )
+def test_panchromatic_no_steps ( kwargs ) :
+
+    """No steps in lambda L_lambda between 0.1 and 1e8 Angstrom, where it is
+    within 6 dex of its maximum."""
+
+    ll = np.logspace( -1, 8, 30000 )
+    y = np.log10( Panchromatic( ll, Lbol = _LBOL_LSOL, **kwargs )( ll ) * ll )
+    visible = y[1:-1] > y.max() - 6.
+    assert np.abs( np.diff( y, 2 ) )[visible].max() < 0.005
+
+
+def test_panchromatic_torus_edge_is_continuous () :
+
+    """With the soft torus edge the observed disk changes continuously with
+    the viewing angle across pi/2 - Delta."""
+
+    core = Panchromatic( _LGRID, do_Xray = False, Delta = np.radians( 40. ) )
+    i3000 = np.argmin( np.abs( _LGRID - 3000. ) )
+    theta = np.radians( np.linspace( 45., 55., 101 ) )
+    disk = np.array( [ ( core( _LGRID, theta_view = t ), core.components['disk_obs'][i3000] )[1]
+                       for t in theta ] )
+    assert np.abs( np.diff( np.log10( disk ) ) ).max() < 0.05
+
+
+def test_panchromatic_disk_and_dust_grid_independent () :
+
+    """Disk and dust do not depend on the wavelength grid of the caller."""
+
+    fine = np.logspace( -3, 12, 20000 )
+    coarse = np.r_[ 1., np.logspace( 1.66, 10., 300 ) ]
+    f = Panchromatic( fine, do_Xray = False ); f( fine )
+    c = Panchromatic( coarse, do_Xray = False ); c( coarse )
+    for key in ( 'disk_int', 'disk_obs', 'dust_obs' ) :
+        y = np.interp( np.log( coarse ), np.log( fine ), f.components[key] )
+        visible = c.components[key] > 1.e-6 * c.components[key].max()
+        np.testing.assert_allclose( c.components[key][visible], y[visible], rtol = 2.e-3 )
