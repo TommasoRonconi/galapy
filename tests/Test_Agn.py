@@ -182,6 +182,23 @@ def test_agn_emission (agn):
     np.testing.assert_allclose( em, expected, rtol = 1e-5 )
 
 
+def test_agn_fritz_components_finite ( agn ) :
+
+    """
+    The default template is edge-on: its hidden disk contains values below
+    1e-99, written in the file without the exponent 'E' (e.g. '1.0441-116').
+    All the components must be read as finite numbers, and sum to the total.
+
+    """
+
+    core = agn.core
+    for comp in ( core.tot, core.ther, core.scat, core.disk ) :
+        assert np.all( np.isfinite( comp ) )
+    assert np.all( core.disk >= 0. )
+    np.testing.assert_allclose( core.ther + core.scat + core.disk, core.tot,
+                                rtol = 0., atol = 1.e-4 * core.tot.max() )
+
+
 def test_agn_default_model_is_panchromatic () :
 
     """Without an explicit model the wrapper builds Panchromatic, like GXY."""

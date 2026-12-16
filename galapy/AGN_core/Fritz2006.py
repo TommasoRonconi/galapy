@@ -8,7 +8,9 @@ Templated emission is divided into 3 components:
 
 The templates are computed accounting for the variation of 6 structural parameters:
 
-- the covering angle of the torus :math:`\Gamma`, expressed in terms of half the aperture-angle with respect to the equatorial plane:
+- the covering of the torus, expressed through the half-aperture :math:`\Theta` of the dust-free
+  cone around the polar axis, measured from the axis. If :math:`\Gamma` is the full opening angle
+  of the torus, measured across the equatorial plane:
 
   .. math ::
 
@@ -23,9 +25,10 @@ The templates are computed accounting for the variation of 6 structural paramete
   parameterized in terms of :math:`\alpha` and :math:`\beta`;
 - the ratio :math:`R^\text{AGN}_\text{torus}` between the maximum to minimum radii of the dusty torus;
 - the optical depth :math:`\tau^\text{AGN}_{9.7}` at :math:`9.7\ \mu m`;
-- the viewing angle :math:`\Psi^\text{AGN}_\text{los}`, i.e. the angle between the rotation axis and the line-of-sight.
-  (note that by assuming the unifed AGN model, with :math:`\Psi^\text{AGN}_\text{los} = 90^\circ` the geometry of 
-  the object corresponds to a type 1 AGN, while :math:`\Psi^\text{AGN}_\text{los} = 0^\circ` to a type 2 AGN)
+- the viewing angle :math:`\Psi^\text{AGN}_\text{los}`, i.e. the angle between the line-of-sight and the
+  equatorial plane of the torus: :math:`\Psi^\text{AGN}_\text{los} = 90^\circ` is face-on (type 1 AGN) and
+  :math:`\Psi^\text{AGN}_\text{los} = 0^\circ` is edge-on (type 2 AGN). The line-of-sight crosses the torus
+  for :math:`\Psi^\text{AGN}_\text{los} < 90^\circ - \Theta`.
   
 The above parameters in our implementation are controlled through the above parameters following the original naming schema used by the authors and summarized in the following table:
 
@@ -42,7 +45,7 @@ The above parameters in our implementation are controlled through the above para
 +------------------------------------+------------+-------------------------+----------------------------------------------------------------+
 | :math:`\tau^\text{AGN}_{9.7}`      | :code:`ta` | 8                       | (:math:`0.1,\ 0.3,\ 0.6,\ 1,\ 2,\ 3,\ 6,\ 10`)                 |
 +------------------------------------+------------+-------------------------+----------------------------------------------------------------+
-| :math:`\Psi^\text{AGN}_\text{los}` | :code:`ia` | 10                      | :math:`0^\circ` to :math:`90^\circ` with step :math:`10^\circ` |
+| :math:`\Psi^\text{AGN}_\text{los}` | :code:`ia` | 10                      | (:math:`0.001^\circ,\ 10.1^\circ,\ \dots,\ 80.1^\circ,\ 89.99^\circ`)  |
 +------------------------------------+------------+-------------------------+----------------------------------------------------------------+
 
 Which results in 24000 available templates. The user can nevertheless set the parameters to whatever value and the template whose parameters are closer to the selection is chosen.
@@ -50,6 +53,8 @@ Which results in 24000 available templates. The user can nevertheless set the pa
 
 # External imports
 import numpy
+import re
+import io
 
 # Internal imports
 import galapy.internal.globs as GP_GBL
@@ -59,6 +64,9 @@ from galapy.internal.interp import lin_interp
 from galapy.internal.data import DataFile
 
 _template_tunables = ( 'ct', 'al', 'be', 'ta', 'rm', 'ia' )
+
+# exponents written without the 'E' (e.g. '1.0441-116') in the template files
+_bare_exponent = re.compile( r'(?<=[0-9.])([+-][0-9]+)' )
 
 _template_pars = {
     'ct' : numpy.array( [ 20, 40, 60 ], dtype = int ),
@@ -137,7 +145,8 @@ class Fritz2006 () :
     Keyword Arguments
     -----------------
     ct : scalar
-      the covering angle of the torus :math:`\Gamma`, expressed in terms of half the aperture-angle with respect to the equatorial plane
+      half-aperture :math:`\Theta` of the dust-free cone around the polar axis, measured from the axis,
+      in degrees (:math:`\Theta = 90^\circ - \Gamma/2`, with :math:`\Gamma` the full opening angle of the torus)
     al : scalar
       parameter regulating the dust density distribution in spherical coordinates, corresponds to :math:`\alpha`
     be : scalar
@@ -147,9 +156,9 @@ class Fritz2006 () :
     rm : scalar
       the ratio between the maximum to minimum radii of the dusty torus      
     ia : scalar
-      the inclination angle between the rotation axis of the AGN torus and the line of sight.
-      Note that by assuming the unifed AGN model, with :code:`ia = 90` the geometry of the object corresponds to a type 1 AGN, 
-      while :code:`ia = 0` to a type 2 AGN.
+      the angle between the line of sight and the equatorial plane of the torus, in degrees:
+      :code:`ia = 90` is face-on (type 1 AGN), :code:`ia = 0` is edge-on (type 2 AGN).
+      The line of sight crosses the torus for :code:`ia < 90 - ct`.
     """
     
     def __init__ ( self, lgrid, pad = 16, fAGN = 1.e-3, do_Xray = True, **kwargs ) :
@@ -187,10 +196,11 @@ class Fritz2006 () :
         # load template from closest file to the parameters chosen
         filename = self._filebase.format( *( self.params[ 'template' ][k]
                                              for k in _template_tunables  ) )
+        with open( DataFile( filename, GP_GBL.AGN_DIR ).get_file() ) as f :
+            text = _bare_exponent.sub( r'E\1', f.read() )
         self.ll, self.tot, self.ther, self.scat, self.disk = \
             numpy.array( [1.e+4,1.e-4,1.e-4,1.e-4,1.e-4] )[:,numpy.newaxis] * \
-            numpy.genfromtxt( DataFile( filename, GP_GBL.AGN_DIR ).get_file(),
-                              unpack=True )
+            numpy.loadtxt( io.StringIO( text ), unpack=True )
 
         # Extend the wavelength domain by padding with zeros the emissions
         ltmp = numpy.pad( self.ll, self._pad, constant_values = 0. )

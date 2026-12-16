@@ -131,6 +131,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   half of the prior, including its centre, could never fit. It is now
   [−3, 0]. With the previous range, the evidence of Fritz2006 fits carried
   a penalty of about ln 2.
+- Fritz2006: the template files write values below 10^−99 without the
+  exponent letter (e.g. `1.0441-116`), and these were read as NaN. The `disk`
+  attribute contained NaN wherever the disk is hidden (16979 rows of the
+  library, all in the disk column); the total, which is the emission used in
+  the fits, was not affected. The files are now parsed correctly.
+- Fritz2006 documentation: `ia` is the angle between the line of sight and
+  the equatorial plane of the torus (`ia` = 90 is face-on), and `ct` is the
+  half-aperture of the dust-free cone measured from the polar axis; both were
+  described with respect to the wrong reference. The listed `ia` values are
+  now those of the library (0.001, 10.1, …, 80.1, 89.99).
 
 ### Internal
 - Merge of `devel` (v0.6.2 and later) into `AGN`; how the conflicts were
