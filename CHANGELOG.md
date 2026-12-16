@@ -222,6 +222,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   half-aperture of the dust-free cone measured from the polar axis; both were
   described with respect to the wrong reference. The listed `ia` values are
   now those of the library (0.001, 10.1, …, 80.1, 89.99).
+- Fritz2006 template parameters passed as a nested `template` dictionary,
+  the form `galapy-fit` builds from the `agn.template.*` keys of a parameter
+  file, were ignored: the model kept the default template (`ct` 40, `al` 0,
+  `be` −0.5, `ta` 6, `rm` 60, `ia` 0.001) whatever the parameter file said,
+  while `GXY.params` reported the requested values. `Fritz2006` and its
+  `set_parameters` now accept `template = {...}`, and the parameters of the
+  AGN wrapper are copied from the model after every update.
+- `GXY.dump` did not store the AGN options that are not model parameters
+  (`fsc`, `N0`, `fhot`, `tau_hot`, `eps_warm` for `Panchromatic`, i.e. the
+  `agn_kwargs` of `galapy-fit`), so a model rebuilt from a results file
+  (`Results.get_model`, `GXY.load`) used the default physics. Both models now
+  expose an `options` property, also available on `AGN`, and `GXY.dump`
+  stores it with the parameters. Together with the previous entry, a Fritz2006
+  model rebuilt from a dump now also keeps its template.
 
 ### Internal
 - Merge of `devel` (v0.6.2 and later) into `AGN`; how the conflicts were
@@ -273,7 +287,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from the caller's grid, and that the default `fAGN` priors stay below 1
   (`Test_Run.py`). `Test_Run.py` checks that `agn_kwargs` reaches the AGN
   model, its per-variant override, and its default for parameter files
-  without it.
+  without it. `Test_Agn.py` also checks that `GXY.dump` and `GXY.load` keep
+  the AGN options and the Fritz2006 template, and that nested `template`
+  parameters select the Fritz2006 template.
 
 ## [0.6.3] - 2026-12-07
 

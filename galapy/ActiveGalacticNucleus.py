@@ -9,6 +9,9 @@ from galapy import AGN_core
 
 ########################################################################################
 
+def _copy_params ( params ) :
+    return { k : dict( v ) if isinstance( v, dict ) else v for k, v in params.items() }
+
 class AGN () :
 
     def __init__ (
@@ -27,12 +30,18 @@ class AGN () :
             self.core = getattr( AGN_core, self.model )( lgrid, **kwargs )
         except :
             raise
-        self.params = dict( self.core.params ) # deep copy
+        self.params = _copy_params( self.core.params )
         self.params['model'] = self.model
 
+    @property
+    def options ( self ) :
+        """Constructor options of the model that are not parameters"""
+        return dict( self.core.options )
+
     def set_parameters ( self, **kwargs ) :
-        self.params.update( **kwargs )
-        return self.core.set_parameters( **kwargs )
+        ret = self.core.set_parameters( **kwargs )
+        self.params.update( _copy_params( self.core.params ) )
+        return ret
 
     def emission ( self, *args, **kwargs ) :
         return self.core.emission( *args, **kwargs )

@@ -593,6 +593,12 @@ class Panchromatic () :
         )
         self.set_parameters( **self.params )
 
+    @property
+    def options ( self ) :
+        """Constructor options that are not model parameters"""
+        return dict( fsc = self.fsc, N0 = self.N0, fhot = self.fhot,
+                     tau_hot = self.tau_hot, eps_warm = self.eps_warm )
+
     def _pesc ( self, theta, Delta ) :
         """Probability of a direct view of the disk"""
         if self.N0 is None :

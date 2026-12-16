@@ -527,3 +527,35 @@ def test_panchromatic_disk_and_dust_grid_independent () :
         y = np.interp( np.log( coarse ), np.log( fine ), f.components[key] )
         visible = c.components[key] > 1.e-6 * c.components[key].max()
         np.testing.assert_allclose( c.components[key][visible], y[visible], rtol = 2.e-3 )
+
+
+def test_gxy_dump_load_keeps_agn_options () :
+
+    """The options of the AGN model are stored by GXY.dump, so that a model
+    rebuilt with GXY.load has the same physics and emission."""
+
+    from galapy.Galaxy import GXY
+    opts = dict( fsc = 0., N0 = None, fhot = 0., tau_hot = 1., eps_warm = np.inf )
+    gxy = GXY( do_AGN = True, agn = { 'model' : 'Panchromatic', 'theta_view' : 1.2, **opts } )
+    new = GXY.load( gxy.dump() )
+    assert new.agn.options == opts
+    assert new.agn.params == gxy.agn.params
+    np.testing.assert_array_equal( new.components['AGN'], gxy.components['AGN'] )
+
+
+def test_fritz_template_nested_parameters_and_dump () :
+
+    """Template parameters passed as a nested 'template' dictionary, the form
+    built from 'agn.template.*' keys, select the template; GXY.dump and
+    GXY.load keep it."""
+
+    from galapy.Galaxy import GXY
+    expected = { 'ct' : 60, 'al' : 0., 'be' : -0.5, 'ta' : 1., 'rm' : 60, 'ia' : 89.99 }
+    gxy = GXY( do_AGN = True, agn = { 'model' : 'Fritz2006', 'fAGN' : 0.1 } )
+    gxy.set_parameters( agn = { 'template' : { 'ct' : 60, 'ta' : 1., 'ia' : 89.99 } } )
+    assert gxy.agn.core.params['template'] == expected
+    assert gxy.params['agn']['template'] == expected
+    new = GXY.load( gxy.dump() )
+    assert new.agn.core.params['template'] == expected
+    assert new.params['agn']['fAGN'] == 0.1
+    np.testing.assert_array_equal( new.components['AGN'], gxy.components['AGN'] )

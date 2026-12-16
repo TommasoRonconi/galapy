@@ -159,9 +159,13 @@ class Fritz2006 () :
       the angle between the line of sight and the equatorial plane of the torus, in degrees:
       :code:`ia = 90` is face-on (type 1 AGN), :code:`ia = 0` is edge-on (type 2 AGN).
       The line of sight crosses the torus for :code:`ia < 90 - ct`.
+    template : dict
+      the template parameters above as a dictionary, the form stored in
+      :code:`params['template']` (keys passed directly take precedence)
     """
     
-    def __init__ ( self, lgrid, pad = 16, fAGN = 1.e-3, do_Xray = True, **kwargs ) :
+    def __init__ ( self, lgrid, pad = 16, fAGN = 1.e-3, do_Xray = True,
+                   template = None, **kwargs ) :
         import galapy.internal.globs as GP_GBL
         import os
 
@@ -179,7 +183,7 @@ class Fritz2006 () :
         self._filebase = GP_GBL.AGN_FILE
 
         # build the parameter dictionary
-        self.params = agn_build_params( fAGN, **kwargs)
+        self.params = agn_build_params( fAGN, **{ **( template or {} ), **kwargs } )
 
         # load the template with physics nearest to the parameters value 
         self.load_template()
@@ -280,7 +284,12 @@ class Fritz2006 () :
         """
         return 10.96 * ( 1. + ( numpy.log10( Lref ) / 11.93 )**17.79 )
         
-    def set_parameters ( self, fAGN = None, **kwargs ) :
+    @property
+    def options ( self ) :
+        """Constructor options that are not model parameters"""
+        return dict( pad = self._pad )
+
+    def set_parameters ( self, fAGN = None, template = None, **kwargs ) :
         r""" Sets the internal parameters defining the emission coming from the AGN.
         All the parameters that are not passed to this function will be left to the
         value they already have.
@@ -294,8 +303,12 @@ class Fritz2006 () :
         **kwargs 
           These are the parameters passed to function :code:`find_template_par`. Used
           to find the nearest AGN emission template in the Fritz et al. (2006) library.
+        template : dict
+          the same parameters as a dictionary, the form stored in
+          :code:`params['template']` (keys passed directly take precedence)
         """
 
+        kwargs = { **( template or {} ), **kwargs }
         if fAGN is not None :
             if fAGN < 1.0 :
                 self.params.update( fAGN = fAGN )

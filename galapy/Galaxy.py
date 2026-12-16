@@ -9,6 +9,7 @@ derived quantities and modify the parameter setting.
 # External imports
 import numpy
 import os
+import copy
 from collections.abc import MutableMapping as MM
 
 # Internal imports
@@ -412,7 +413,7 @@ class GXY ( Model ) :
 
     def dump ( self ) :
 
-        return dict(
+        out = dict(
             lstep    = self.lstep,
             do_Xray  = self.xrb is not None,
             do_Radio = self.nff is not None,
@@ -424,6 +425,9 @@ class GXY ( Model ) :
             csp = { 'ssp_lib' : self.csp.ssp_lib },
             **self.params
         )
+        if self.agn is not None :
+            out['agn'] = { **self.agn.options, **copy.deepcopy( self.params['agn'] ) }
+        return out
 
     @classmethod
     def load ( cls, dictionary ) :
