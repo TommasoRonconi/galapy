@@ -1588,10 +1588,13 @@ agn_model = '{4:s}'
 #                polar dust that is scattered instead of absorbed [0.01]
 # - 'N0'       : mean number of torus clouds on an equatorial line of sight,
 #                None for a sharp torus edge [10.]
-# - 'fhot'     : fraction of the torus re-emission carried by the hot dust [0.4]
+# - 'fhot'     : fraction of the torus re-emission carried by the hot dust [0.45]
 # - 'tau_hot'  : torus optical depth at 2e4 Angstrom to the hot-dust emission [2.7]
 # - 'eps_warm' : anisotropy of the warm torus emission (larger is more
-#                isotropic) [1.6]
+#                isotropic) [2.4]
+# - 'sil_abs'  : silicate absorption of the warm torus emission on lines of
+#                sight through the torus, non-positive; 0 removes the
+#                silicate features of the warm torus emission [-0.35]
 # e.g. agn_kwargs = {{ 'fsc' : 0.03, 'N0' : None }}
 agn_kwargs = {{}}
 

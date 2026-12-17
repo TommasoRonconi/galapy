@@ -278,9 +278,9 @@ def test_agn_panchromatic_emission ( agn_pan ) :
     expected = np.array( [ 1.52054795e+09, 5.29592971e+08, 1.69660787e+08,
                             5.69681823e+07, 2.01089545e+07, 1.35886582e+07,
                             1.68292720e+07, 1.97839481e+07, 7.11542884e+06,
-                            1.09873489e+06, 2.62015210e+05, 1.68287087e+05,
-                            4.81403642e+04, 2.52034728e+04, 3.69741700e+03,
-                            2.54972278e+03, 7.89987987e+02, 1.89183639e+02,
+                            1.09873499e+06, 2.69341141e+05, 1.82019310e+05,
+                            5.38789597e+04, 2.37999365e+04, 3.66933588e+03,
+                            2.54959966e+03, 7.89987386e+02, 1.89183636e+02,
                             4.28970029e+01, 9.28372133e+00 ] )
     np.testing.assert_allclose( em, expected, rtol = 1e-5 )
 
@@ -410,7 +410,8 @@ def test_panchromatic_invalid_options () :
     """Options outside their physical range are rejected."""
 
     for kwargs in ( { 'fsc' : 1. }, { 'N0' : 1. }, { 'fhot' : 1.5 },
-                    { 'tau_hot' : -1. }, { 'eps_warm' : 0. } ) :
+                    { 'tau_hot' : -1. }, { 'eps_warm' : 0. },
+                    { 'sil_abs' : 0.1 }, { 'sil_abs' : -np.inf } ) :
         with pytest.raises( ValueError ) :
             Panchromatic( _LGRID, do_Xray = False, **kwargs )
     with pytest.raises( RuntimeError ) :
@@ -419,12 +420,13 @@ def test_panchromatic_invalid_options () :
 
 def test_panchromatic_isotropic_warm_dust () :
 
-    """Without hot dust and with eps_warm = inf the dust emission is
-    isotropic and has the shape of the warm-dust template, normalised to the
-    luminosity absorbed by the torus and the polar dust."""
+    """Without hot dust, with eps_warm = inf and without silicate absorption
+    the dust emission is isotropic and has the shape of the warm-dust
+    template, normalised to the luminosity absorbed by the torus and the
+    polar dust."""
 
     ll = np.logspace( 3, 8, 300 )
-    core = Panchromatic( ll, do_Xray = False, fhot = 0., eps_warm = np.inf )
+    core = Panchromatic( ll, do_Xray = False, fhot = 0., eps_warm = np.inf, sil_abs = 0. )
     dust = [ ( core( ll, theta_view = t ), core.components['dust_obs'].copy() )[1]
              for t in ( 0.1, 1.5 ) ]
     expected = core.disk.Lbol * ( 1. - core.fsc ) * ( 1. - core._f1 * core._Tavg ) * core.dust.warm( ll )
@@ -432,7 +434,8 @@ def test_panchromatic_isotropic_warm_dust () :
         np.testing.assert_allclose( d, expected, rtol = 1.e-12 )
 
 
-def test_panchromatic_cache () :
+@pytest.mark.parametrize( 'N0', [ 10., None ] )
+def test_panchromatic_cache ( N0 ) :
 
     """Any sequence of parameter changes, through set_parameters or the call,
     on alternating wavelength grids, gives the disk and dust emission of a
@@ -443,7 +446,7 @@ def test_panchromatic_cache () :
     bounds = { 'Lbol' : ( 9., 13. ), 'theta_view' : ( 0., 0.5 * np.pi ),
                'delta' : ( -1., 1. ), 'TH' : ( 800., 2000. ), 'Delta' : ( 0., 0.5 * np.pi ),
                'EBV' : ( 0., 1. ), 'RL' : ( 1.e+2, 1.e+4 ) }
-    core = Panchromatic( grids[0], do_Xray = False )
+    core = Panchromatic( grids[0], do_Xray = False, N0 = N0 )
     params = dict( core.params )
     for step in range( 40 ) :
         keys = rng.choice( list( bounds ), size = rng.integers( 1, 4 ), replace = False )
@@ -457,7 +460,7 @@ def test_panchromatic_cache () :
             core( ll )
         else :
             core( ll, **new )
-        ref = Panchromatic( ll, do_Xray = False, **params )
+        ref = Panchromatic( ll, do_Xray = False, N0 = N0, **params )
         ref( ll )
         for key in ( 'disk_int', 'disk_obs', 'dust_obs' ) :
             np.testing.assert_allclose( core.components[key], ref.components[key],
@@ -535,7 +538,7 @@ def test_gxy_dump_load_keeps_agn_options () :
     rebuilt with GXY.load has the same physics and emission."""
 
     from galapy.Galaxy import GXY
-    opts = dict( fsc = 0., N0 = None, fhot = 0., tau_hot = 1., eps_warm = np.inf )
+    opts = dict( fsc = 0., N0 = None, fhot = 0., tau_hot = 1., eps_warm = np.inf, sil_abs = -0.5 )
     gxy = GXY( do_AGN = True, agn = { 'model' : 'Panchromatic', 'theta_view' : 1.2, **opts } )
     new = GXY.load( gxy.dump() )
     assert new.agn.options == opts
@@ -559,3 +562,58 @@ def test_fritz_template_nested_parameters_and_dump () :
     assert new.agn.core.params['template'] == expected
     assert new.params['agn']['fAGN'] == 0.1
     np.testing.assert_array_equal( new.components['AGN'], gxy.components['AGN'] )
+
+
+@pytest.mark.parametrize( 'kwargs', [ {}, { 'N0' : None }, { 'eps_warm' : np.inf } ] )
+def test_panchromatic_silicate_redistributes_over_directions ( kwargs ) :
+
+    """The silicate absorption only moves the warm torus emission between
+    directions: at every wavelength the dust emission averaged over the
+    sphere does not depend on sil_abs (independent quadrature in theta)."""
+
+    trapz = getattr( np, 'trapezoid', None ) or np.trapz
+    ll = np.logspace( 4, 6.5, 200 )
+    theta = np.linspace( 0., 0.5 * np.pi, 4001 )
+    avg = []
+    for sil_abs in ( 0., -0.35, -2. ) :
+        core = Panchromatic( ll, do_Xray = False, sil_abs = sil_abs, **kwargs )
+        dust = np.array( [ ( core( ll, theta_view = t ), core.components['dust_obs'].copy() )[1]
+                           for t in theta ] )
+        avg.append( trapz( dust * np.sin( theta )[ :, None ], theta, axis = 0 ) )
+    np.testing.assert_allclose( avg[1], avg[0], rtol = 2.e-3 )
+    np.testing.assert_allclose( avg[2], avg[0], rtol = 2.e-3 )
+
+
+def test_panchromatic_silicate_emission_and_absorption () :
+
+    """With silicate absorption the 10 micron band is in emission when the
+    inner torus is seen directly and in absorption through the torus, while
+    the near-IR is unchanged."""
+
+    ll = np.logspace( 4, 6, 400 )
+    i10 = np.argmin( np.abs( ll - 9.865e+4 ) )
+    for theta, sign in ( ( 0.1, +1. ), ( 1.5, -1. ) ) :
+        ref = Panchromatic( ll, do_Xray = False, sil_abs = 0. )
+        ref( ll, theta_view = theta )
+        sil = Panchromatic( ll, do_Xray = False, sil_abs = -0.35 )
+        sil( ll, theta_view = theta )
+        r = sil.components['dust_obs'] / ref.components['dust_obs']
+        assert sign * np.log( r[i10] ) > 0.01
+        assert np.abs( np.log( r[ ll < 3.e+4 ] ) ).max() < 1.e-4
+
+
+def test_panchromatic_hot_dust_midir_extinction () :
+
+    """Beyond 3e4 Angstrom the torus optical depth to the hot dust follows
+    the mid-IR curve of Gordon et al. (2021), silicate bands included."""
+
+    from galapy.AGN_core.Panchromatic import k_gor21
+    ll = np.logspace( 3.5, 6, 500 )
+    core = Panchromatic( ll, do_Xray = False )
+    core( ll )
+    lh = ll[ core._wh ]
+    for lam in ( 6.e+4, 9.865e+4, 1.8e+5 ) :
+        i = np.argmin( np.abs( lh - lam ) )
+        assert core._kh[i] == pytest.approx( k_gor21( lh[i] ) / k_gor21( 2.e+4 ), rel = 1.e-3 )
+    i10 = np.argmin( np.abs( lh - 9.865e+4 ) )
+    assert core._kh[i10] > 2. * core._kh[ np.argmin( np.abs( lh - 7.e+4 ) ) ]

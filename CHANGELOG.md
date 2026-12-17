@@ -92,13 +92,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     P = exp[−N0 exp(−(π/2 − θ)² ln N0 / Δ²)], equal to e^−1 at θ = π/2 − Δ,
     so that the observed disk changes continuously with `theta_view` and
     `Delta`. `N0 = None` restores the sharp edge.
-  - `fhot` (default 0.4), `tau_hot` (default 2.7) and `eps_warm` (default
-    1.6) set the hot-dust share of the torus emission and the anisotropy of
-    the torus emission (see *Changed*); `eps_warm = numpy.inf` makes the
-    warm torus emission isotropic.
+  - `fhot` (default 0.45), `tau_hot` (default 2.7) and `eps_warm` (default
+    2.4) set the hot-dust share of the torus emission and the anisotropy of
+    the torus emission (see *Changed*); `eps_warm = numpy.inf` with
+    `sil_abs = 0` makes the warm torus emission isotropic.
+  - `sil_abs` (default −0.35, non-positive) sets the silicate absorption of
+    the warm torus emission (see *Changed*); `sil_abs = 0` removes the
+    silicate features of the warm torus emission. The hot dust keeps those
+    of its optical depth (`tau_hot`), which, at the default options, make
+    about three quarters of the 10 μm band strength.
 - `galapy-fit`: new `agn_kwargs` parameter-file option, a dictionary of
   keyword options passed to the AGN model (e.g. `fsc`, `N0`, `fhot`,
-  `tau_hot`, `eps_warm` for `Panchromatic`). It can be overridden per entry
+  `tau_hot`, `eps_warm`, `sil_abs` for `Panchromatic`). It can be overridden per entry
   of the `models` list. `initialize` and `PipelineState.initialize` take the
   same `agn_kwargs` argument. The generated parameter files set
   `agn_kwargs = {}` and list the Panchromatic options.
@@ -137,19 +142,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     0.02 dex;
   - the torus emission is anisotropic. The hot dust is seen unobscured on
     lines of sight with a direct view of the inner torus (probability
-    P(θ)), and through the torus, with optical depth `tau_hot` at 2×10^4 Å
-    scaled with the polar-dust extinction curve, on the others. The warm
-    torus emission is proportional to P(θ) + `eps_warm`. Both factors have
-    unit mean over the sphere, so the energy is conserved. For `Delta` =
-    40° and `EBV` = 0, the type-1 (39°) over type-2 (75°) emission is about
-    20 at 2×10^4 Å and 1.4 at 1.5×10^5 Å, as measured by Hönig et al.
-    (2011);
-  - the polar dust re-emits as warm dust, isotropically: reddened AGN no
-    longer gain near-IR hot dust.
+    P(θ)), and through the torus, with optical depth `tau_hot` at 2×10^4 Å,
+    on the others. Its wavelength dependence follows the polar-dust
+    extinction curve in the near-IR and, beyond about 3×10^4 Å, the mid-IR
+    extinction curve of Gordon et al. (2021) with its silicate bands
+    (0.62 of the 2×10^4 Å value at the 9.87×10^4 Å peak). The warm torus
+    emission is proportional to P(θ) + `eps_warm`. Both factors have unit
+    mean over the sphere, so the energy is conserved;
+  - silicate features: the warm torus emission towards θ is multiplied by
+    exp[`sil_abs` (1 − P(θ)) S(λ)], with S the profile of the 10 and 20 μm
+    silicate bands of Gordon et al. (2021), unity at 9.865×10^4 Å, and
+    normalised over the sphere at each wavelength. The bands are therefore
+    in absorption on lines of sight through the torus and in emission on
+    those with a direct view of the inner torus, without moving energy
+    between wavelengths. The same holds for the bands that the hot-dust
+    optical depth produces;
+  - the polar dust re-emits as warm dust, isotropically and without
+    silicate features: reddened AGN no longer gain near-IR hot dust.
 
-  `fhot`, `tau_hot`, `eps_warm` and the default `TH` = 900 K are calibrated
-  on the type-1 quasar template of Lyu & Rieke (2017, 0.11 dex rms over
-  1.5×10^4–3×10^5 Å) and on the anisotropy of Hönig et al. (2011). `TH`
+  `fhot`, `tau_hot`, `eps_warm`, `sil_abs` and the default `TH` = 900 K are
+  calibrated jointly, for `Delta` = 40° and `EBV` = 0, on: the shape of the
+  intrinsic type-1 quasar template of Lyu & Rieke (2017, Table 4), 0.08 dex
+  rms over 1.5×10^4–3×10^5 Å with the silicate windows masked; the type-1
+  (39°) over type-2 (75°) ratios of Hönig et al. (2011), 19.6 at 2×10^4 Å,
+  2.5 in the 10 μm band, 1.60 at 1.2×10^5 Å and 1.46 at 1.5×10^5 Å; and
+  the median 10 μm silicate strength of clumpy-torus models and of type-1
+  AGN, +0.12 (Nikutta et al. 2009), for which the model gives +0.16 for
+  P > 0.5 (θ uniform in 0–90°, `Delta` = 30–60°, `EBV` = 0.02–0.3). The
+  type-2 median is −0.12, shallower than the observed −0.34. `TH`
   previously set the far-IR grey body, where it had almost no effect, and
   leaked into the near-IR through the smoothing window. The generated
   parameter files fix `agn.TH` to 900 K, and its default prior in
@@ -287,7 +307,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from the caller's grid, and that the default `fAGN` priors stay below 1
   (`Test_Run.py`). `Test_Run.py` checks that `agn_kwargs` reaches the AGN
   model, its per-variant override, and its default for parameter files
-  without it. `Test_Agn.py` also checks that `GXY.dump` and `GXY.load` keep
+  without it. `Test_Agn.py` also checks that the silicate absorption only
+  redistributes the warm torus emission between directions at every
+  wavelength, that the 10 μm band is in emission face-on and in absorption
+  edge-on, that the hot-dust optical depth follows the Gordon et al. (2021)
+  curve beyond 3×10^4 Å, and that `GXY.dump` and `GXY.load` keep
   the AGN options and the Fritz2006 template, and that nested `template`
   parameters select the Fritz2006 template.
 

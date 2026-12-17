@@ -123,6 +123,30 @@ def get_view_fact ( theta ) :
     return 6./7. * costheta * ( 1 + 2 * costheta )
         
 #######################################################################################
+# Mid-IR extinction and silicate features: average diffuse Milky Way curve of
+# Gordon et al. (2021, Tables 5-6), continuum B lambda^-alpha plus modified
+# Drude profiles of the 10 and 20 micron silicate bands (lambda in micron in
+# the fit)
+
+def _modified_drude ( lmu, l0, g0, a ) :
+    g = 2. * g0 / ( 1. + numpy.exp( a * ( lmu - l0 ) ) )
+    return ( g / l0 )**2 / ( ( lmu / l0 - l0 / lmu )**2 + ( g / l0 )**2 )
+
+def k_gor21 ( ll, continuum = True ) :
+    """A_lambda / A_V of Gordon et al. (2021) at the wavelengths ll [Angstrom]
+    (silicate bands only if ``continuum = False``)"""
+    lmu = numpy.asarray( ll, dtype = float ) * 1.e-4
+    out = ( 0.06893 * _modified_drude( lmu, 9.865, 2.507, -0.232 ) +
+            0.02684 * _modified_drude( lmu, 19.973, 16.989, -0.273 ) )
+    if continuum :
+        out = out + 0.366 * lmu**-1.480
+    return out
+
+def silicate_profile ( ll ) :
+    """Shape of the 10 and 20 micron silicate bands, unity at 9.865e4 Angstrom"""
+    return k_gor21( ll, continuum = False ) / k_gor21( 9.865e+4, continuum = False )
+
+#######################################################################################
 # Disk emission
 
 class agn_disk ( piecewise_powerlaw ) :
@@ -271,7 +295,7 @@ class agn_dust () :
     dust carries the fraction fhot of the luminosity.
     """
     
-    def __init__ ( self, lgrid, TH = 900., fhot = 0.4,
+    def __init__ ( self, lgrid, TH = 900., fhot = 0.45,
                    expnt = [0.8, -0.8, -2.5],
                    bound = [5.e+4, 2.e+5, 4.e+5, numpy.inf],
                    **kwargs ) :
@@ -533,7 +557,16 @@ class Panchromatic () :
     eps_warm : float
         Anisotropy of the warm torus emission: the emission towards
         theta_view is proportional to P_esc(theta_view) + eps_warm
-        (``numpy.inf``: isotropic).
+        (``numpy.inf``: isotropic, if also ``sil_abs = 0``).
+    sil_abs : float
+        Silicate absorption of the warm torus emission (non-positive): the
+        emission towards theta_view is multiplied by
+        exp[ sil_abs (1 - P_esc(theta_view)) S(lambda) ], with S the shape of
+        the 10 and 20 micron silicate bands (unity at the 10 micron peak),
+        and normalised over the sphere at each wavelength, so that lines of
+        sight with a direct view of the inner torus show the bands in
+        emission. ``0`` removes the silicate features of the warm torus
+        emission; the hot dust keeps those of its optical depth (tau_hot).
     """
 
     def __init__ (
@@ -544,7 +577,8 @@ class Panchromatic () :
             RL = 1.e+4,
             do_Xray = True,
             fsc = 0.01, N0 = 10.,
-            fhot = 0.4, tau_hot = 2.7, eps_warm = 1.6
+            fhot = 0.45, tau_hot = 2.7, eps_warm = 2.4,
+            sil_abs = -0.35
     ) :
         if not 0. <= fsc < 1. :
             raise ValueError( 'fsc must be in [0, 1).' )
@@ -556,6 +590,8 @@ class Panchromatic () :
             raise ValueError( 'tau_hot must be non-negative.' )
         if not eps_warm > 0. :
             raise ValueError( 'eps_warm must be positive.' )
+        if not ( numpy.isfinite( sil_abs ) and sil_abs <= 0. ) :
+            raise ValueError( 'sil_abs must be finite and non-positive.' )
         self.lgrid = numpy.array( lgrid )
         self.disk = agn_disk( _LGRID, delta = delta )
         self.attn = agn_attenuation()
@@ -574,6 +610,11 @@ class Panchromatic () :
         self.fsc = fsc
         self.N0 = N0
         self.fhot, self.tau_hot, self.eps_warm = fhot, tau_hot, eps_warm
+        self.sil_abs = float( sil_abs )
+        # grid in the silicate profile S on which the sphere average of the
+        # silicate-absorbed warm torus emission is tabulated
+        self._ugrid = numpy.linspace( 0., 1.001 * silicate_profile( _LGRID ).max(), 129 )
+        self._Mkey = None
         # Gauss-Legendre nodes in theta on [0, pi/2] (the weights include
         # sin(theta)): averages over the sphere
         _x, _w = numpy.polynomial.legendre.leggauss( 64 )
@@ -597,7 +638,8 @@ class Panchromatic () :
     def options ( self ) :
         """Constructor options that are not model parameters"""
         return dict( fsc = self.fsc, N0 = self.N0, fhot = self.fhot,
-                     tau_hot = self.tau_hot, eps_warm = self.eps_warm )
+                     tau_hot = self.tau_hot, eps_warm = self.eps_warm,
+                     sil_abs = self.sil_abs )
 
     def _pesc ( self, theta, Delta ) :
         """Probability of a direct view of the disk"""
@@ -607,6 +649,22 @@ class Panchromatic () :
             return numpy.ones_like( theta )
         return numpy.exp( -self.N0 * numpy.exp(
             -( 0.5*numpy.pi - theta )**2 * numpy.log( self.N0 ) / ( Delta * Delta ) ) )
+
+    def _sil_average ( self, Pg = None ) :
+        """< a_w exp[ sil_abs (1 - P) S ] > over the sphere, on the grid in S"""
+        ew = self.eps_warm
+        if self.N0 is None :
+            # P = 1 above the torus (solid angle 1 - sin Delta), 0 through it
+            sinD = numpy.sin( self.attn.Delta )
+            if numpy.isinf( ew ) :
+                a1, a0 = 1., 1.
+            else :
+                a1, a0 = ( 1. + ew ) / ( self._Pavg + ew ), ew / ( self._Pavg + ew )
+            return ( 1. - sinD ) * a1 + sinD * a0 * numpy.exp( self.sil_abs * self._ugrid )
+        awg = numpy.ones_like( Pg ) if numpy.isinf( ew ) else ( Pg + ew ) / ( self._Pavg + ew )
+        return numpy.sum( ( self._wthg * awg )[ :, None ] *
+                          numpy.exp( self.sil_abs * ( 1. - Pg )[ :, None ] * self._ugrid[ None, : ] ),
+                          axis = 0 )
 
     def set_parameters (
             self,
@@ -631,10 +689,14 @@ class Panchromatic () :
             if self.N0 is None :
                 self._f1 = self.attn.fact_trigonometric1
                 self._Pavg = 1. - numpy.sin( self.attn.Delta )
+                if self.sil_abs != 0. :
+                    self._Gu = self._sil_average()
             else :
                 Pg = self._pesc( self._thg, self.attn.Delta )
                 self._f1 = numpy.sum( self._wthg * self._vfg * Pg )
                 self._Pavg = numpy.sum( self._wthg * Pg )
+                if self.sil_abs != 0. :
+                    self._Gu = self._sil_average( Pg )
             theta_view = self.disk.theta_view
         if theta_view is not None :
             self._P = self._pesc( numpy.asarray( self.disk.theta_view ), self.attn.Delta )
@@ -676,9 +738,16 @@ class Panchromatic () :
         self._hl4, self._hx0 = self._llc[ self._wh ]**-4, hc_k / self._llc[ self._wh ]
         self._Hkey = None
         # optical depth of the torus to the hot-dust emission, in units of its
-        # value at 2e4 Angstrom (extinction curve of the polar dust)
-        self._kh = self.attn.curve( self._llc[ self._wh ] ) / self.attn.curve( 2.e+4 )
+        # value at 2e4 Angstrom: extinction curve of the polar dust in the
+        # near-IR, joined around 3e4 Angstrom to the mid-IR curve of Gordon et
+        # al. (2021), silicate bands included
+        lh = self._llc[ self._wh ]
+        wj = sigmoid( numpy.log( lh / 3.e+4 ), 10. )
+        self._kh = ( ( 1. - wj ) * self.attn.curve( lh ) / self.attn.curve( 2.e+4 ) +
+                     wj * k_gor21( lh ) / k_gor21( 2.e+4 ) )
         self._Akey = None
+        self._Sil = silicate_profile( self._llc )
+        self._Mkey = None
         
     def __call__ ( self, ll, **kwargs ) :
         self.set_parameters( **kwargs )
@@ -711,7 +780,16 @@ class Panchromatic () :
             E = numpy.exp( -self.tau_hot * self._kh )
             self._ah = ( self._P + ( 1. - self._P ) * E ) / numpy.maximum(
                 self._Pavg + ( 1. - self._Pavg ) * E, numpy.finfo( float ).tiny )
-        dust = self._cpw * self._pw
+        if self.sil_abs == 0. :
+            dust = self._cpw * self._pw
+        else :
+            if self._Mkey != ( self._P.item(), self._Dkey ) :
+                self._Mkey = ( self._P.item(), self._Dkey )
+                # silicate absorption towards theta_view, normalised over the
+                # sphere at each wavelength
+                self._Msil = ( numpy.exp( self.sil_abs * ( 1. - self._P ) * self._Sil ) /
+                               numpy.interp( self._Sil, self._ugrid, self._Gu ) )
+            dust = ( self._ftor * ( 1. - self.fhot ) * self._aw * self._Msil + self._fpol ) * self._pw
         dust[ self._wh ] += self._cbb * self._ah * self._hot
         self.components['dust_obs'] = dust * self.disk.Lbol
         self.components['jets_obs'] = self.jets( ll )
