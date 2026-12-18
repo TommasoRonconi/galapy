@@ -244,6 +244,25 @@ class TestParameterRegistration:
         prior, log = ast.literal_eval(entry.group(1))
         assert log is True and prior[1] <= 0.
 
+    def test_generated_panchromatic_fixed_parameters(self, monkeypatch, tmp_path):
+        # the generated parameter file fixes the hot-dust temperature and the
+        # torus opening angle to the defaults of the model, and frees the rest
+        import ast, sys
+        from galapy.AGN_core.Panchromatic import agn_build_params
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(sys, 'argv', ['galapy-genparams', '--name', 'params',
+                                          '-agn', 'Panchromatic'])
+        Run._generate_parameter_file()
+        tree = ast.parse((tmp_path / 'params.py').read_text())
+        pars = next(ast.literal_eval(node.value) for node in tree.body
+                    if isinstance(node, ast.Assign)
+                    and node.targets[0].id == 'galaxy_parameters')
+        agn = {k[4:]: v for k, v in pars.items() if k.startswith('agn.')}
+        default = agn_build_params()
+        assert set(agn) == set(default)
+        fixed = {k: v for k, v in agn.items() if not isinstance(v, tuple)}
+        assert fixed == {k: default[k] for k in ('TH', 'Delta')}
+
     def test_panchromatic_free_param_registered(self):
         state = _init(do_AGN=True, agn_model='Panchromatic',
                       extra_params=PANCHROMATIC_PARAMS)

@@ -1589,12 +1589,15 @@ agn_model = '{4:s}'
 # - 'N0'       : mean number of torus clouds on an equatorial line of sight,
 #                None for a sharp torus edge [10.]
 # - 'fhot'     : fraction of the torus re-emission carried by the hot dust [0.45]
-# - 'tau_hot'  : torus optical depth at 2e4 Angstrom to the hot-dust emission [2.7]
+# - 'tau_hot'  : torus optical depth at 2e4 Angstrom to the hot-dust emission [3.0]
 # - 'eps_warm' : anisotropy of the warm torus emission (larger is more
-#                isotropic) [2.4]
+#                isotropic) [5.0]
 # - 'sil_abs'  : silicate absorption of the warm torus emission on lines of
 #                sight through the torus, non-positive; 0 removes the
-#                silicate features of the warm torus emission [-0.35]
+#                silicate features of the warm torus emission [-0.75]
+# - 'sil_ret'  : fraction of the silicate-band energy absorbed through the
+#                torus that is re-emitted in the bands, in [0, 1]; the rest
+#                heats the torus [0.45]
 # e.g. agn_kwargs = {{ 'fsc' : 0.03, 'N0' : None }}
 agn_kwargs = {{}}
 
@@ -2000,7 +2003,7 @@ def _generate_parameter_file () :
     'agn.theta_view' : ( [0.0, 1.57], False ),
     'agn.delta'      : ( [-1, +1], False ),
     'agn.TH'         : 900.,    # hot-dust temperature [K]
-    'agn.Delta'      : ( [0.0, 1.57], False ),
+    'agn.Delta'      : 0.7,     # torus opening angle [rad], 40 degrees
     'agn.EBV'        : ( [-3, +0], True ),
     'agn.RL'         : ( [+2, +4], True ),
         """,
