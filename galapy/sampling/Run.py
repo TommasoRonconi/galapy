@@ -2000,12 +2000,16 @@ def _generate_parameter_file () :
         'Panchromatic' : """
     # Panchromatic model
     'agn.Lbol'       : ( [+6.5, +14.5], True ),
+    # uniform in theta: 11% of the prior lies within 10 degrees of the jet axis
+    # (1.5% for random orientations), where the jets can dominate the mid-IR
     'agn.theta_view' : ( [0.0, 1.57], False ),
     'agn.delta'      : ( [-1, +1], False ),
     'agn.TH'         : 900.,    # hot-dust temperature [K]
     'agn.Delta'      : 0.7,     # torus opening angle [rad], 40 degrees
     'agn.EBV'        : ( [-3, +0], True ),
-    'agn.RL'         : ( [+2, +4], True ),
+    # radio loudness: L_nu(5 GHz) towards theta_view over the intrinsic
+    # L_nu(2500 Angstrom) of the disk seen at 30 degrees
+    'agn.RL'         : ( [+2, +6], True ),
         """,
     }
 

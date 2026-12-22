@@ -173,8 +173,9 @@ gxy_params_defaults = {
                          [0.0, 0.5*numpy.pi], False, '\\Delta' ),
     'agn.EBV'        : ( 'Extinction normalization parameter',
                          [-3, +0], True, 'E_\\mathrm{B-V}' ),
-    'agn.RL'         : ( 'Radio loudness parameter',
-                         [+2, +4], True, 'R_L' ),
+    'agn.RL'         : ( 'Radio loudness: L_nu(5 GHz) towards theta_view over the '
+                         'intrinsic L_nu(2500 Angstrom) of the disk seen at 30 degrees',
+                         [+2, +6], True, 'R_L' ),
 
 }
 

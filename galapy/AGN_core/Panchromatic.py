@@ -31,10 +31,6 @@ def sigmoid ( x, k ) :
 def inv_sigmoid ( x, k ) :
     """Smooth step falling around x = 0 with central slope -k/4"""
     return ndtr( -_c_step * k * x )
-def _inv_logistic ( x, k, tol=1.e-7 ) :
-    """Inverse logistic function, returns zero if value lower than tolerance"""
-    ret = 1.0 - expit(k*x)
-    return ret * (ret>tol)
 def safe_exp(x):
     """
     Compute a numerically stable exponential using the logistic sigmoid (expit).
@@ -168,7 +164,7 @@ class agn_disk ( piecewise_powerlaw ) :
     
     def __init__ (
             self, *args,
-            Lbol = 1.e+11, theta_view = 0.0, delta = -0.36,
+            Lbol = 1.e+11, theta_view = 0.576, delta = -0.36,
             **kwargs ) :
         kwargs.update(
             expnt = [1.2, 0.8, -0.5+delta, -3.0],
@@ -379,79 +375,112 @@ class agn_dust () :
 # Radio Jets
 
 class agn_jets () :
-    
-    # shape 
+    r"""Radio jets: a Doppler-boosted flat-spectrum core and isotropic
+    steep-spectrum lobes.
+
+    The emission towards ``theta_view`` is
+
+    .. math::
+
+       \lambda L_\lambda(\nu) = N \left[ \delta^{2+\alpha_f}
+       \frac{S(\nu; \alpha_f, \delta\nu_{b,c}, \delta\nu_{c,c})}{S(5\,\mathrm{GHz}; \alpha_f, \nu_{b,c}, \nu_{c,c})}
+       + R_\mathrm{ext} \frac{S(\nu; \alpha_s, \nu_{b,l}, \nu_{c,l})}{S(5\,\mathrm{GHz}; \alpha_s, \nu_{b,l}, \nu_{c,l})} \right]
+
+    with :math:`S(\nu; \alpha, \nu_b, \nu_c) = (\nu / 5\,\mathrm{GHz})^{1-\alpha}
+    (1 + \nu/\nu_b)^{-1/2} \exp(-\nu/\nu_c)` and Doppler factor
+    :math:`\delta = [\Gamma - (\Gamma^2-1)^{1/2} \cos\theta]^{-1}`. The break
+    and cut-off of the core are given in the jet frame and shifted by
+    :math:`\delta`, so that the core spectrum is shifted as a whole. The core
+    has unit intrinsic luminosity at 5 GHz, so ``Rext`` is the ratio of the
+    lobe luminosity to the intrinsic core luminosity at 5 GHz. ``N`` makes
+    the 5 GHz emission towards ``theta_view`` equal to
+    RL L_nu(2500 Angstrom), with L_nu(2500 Angstrom) the intrinsic disk
+    luminosity seen at 30 degrees.
+
+    Parameters
+    ----------
+    RL : float
+        Radio loudness, L_nu(5 GHz) towards ``theta_view`` over the intrinsic
+        L_nu(2500 Angstrom) of the disk seen at 30 degrees.
+    theta_view : float
+        Angle between the line of sight and the jet axis [rad].
+    LAD2500 : float
+        Isotropic-equivalent lambda L_lambda of the intrinsic disk at
+        2500 Angstrom.
+    """
+
+    # spectral indices of the core and of the lobes, L_nu ~ nu^-alpha
     aflat = 0.1
     asteep = 0.8
 
-    # fixed parameters
+    # bulk Lorentz factor of the core and lobe-to-core luminosity ratio at 5 GHz
     glorentz = 10.
     Rext = 10.
-    
-    def __init__ ( 
-        self, lgrid, 
-        RL = 1.e+4, theta_view = 0.0, 
-        LAD2500 = 1.e+44,
-        tol = 1.e-18
-    ) :
-        self.lgrid = lgrid
-        self.llgrid = numpy.log(lgrid)
-        self._ngrid5GHz = clight['A/s']/(self.lgrid*5.e+9)
-        self._view_fact30 = get_view_fact(numpy.radians(30.0))
-        self._glorentz2 = numpy.sqrt(type(self).glorentz*type(self).glorentz-1)
-        self._weight = ((1.e+6<self.lgrid)&(self.lgrid<1.e+10)).astype(float)
-        self._fflat = (
-            2.0*_inv_logistic(numpy.exp(
-                (-type(self).aflat-2.5)*( numpy.log(clight['A/s']) - self.llgrid - numpy.log(2.e+8))
-            ), 1.0, tol )
-        )
-        self._fsteep = (
-            2.0*_inv_logistic(numpy.exp(
-                (-type(self).asteep-2.5)*( numpy.log(clight['A/s']) - self.llgrid - numpy.log(2.e+8))
-            ), 1.0, tol )
-        )
+
+    # break and cut-off frequencies [Hz]: core in the jet frame, lobes
+    nub_core = 1.e+10
+    nuc_core = 1.5e+12
+    nub_lobe = 2.e+10
+    nuc_lobe = 1.e+12
+
+    def __init__ ( self, RL = 1.e+4, theta_view = 0.576, LAD2500 = 1.e+44 ) :
+        cls = type( self )
+        self._view_fact30 = get_view_fact( numpy.radians( 30.0 ) )
+        self._glorentz2 = numpy.sqrt( cls.glorentz * cls.glorentz - 1. )
+        self._S5core = self._shape( 5.e+9, cls.aflat, cls.nub_core, cls.nuc_core )
+        self._S5lobe = self._shape( 5.e+9, cls.asteep, cls.nub_lobe, cls.nuc_lobe )
         _ = self.set_params( RL = RL, theta_view = theta_view, LAD2500 = LAD2500 )
-        # 
-        self._nfact = 1./(1.+numpy.sqrt(0.25*self._ngrid5GHz))
-        self._fcall_flat = lin_interp(
-            self.lgrid, self.smooth(
-                self._weight * self._fflat * self._ngrid5GHz**(1-type(self).aflat) * self._nfact
-            )
-        )
-        self._fcall_steep = lin_interp(
-            self.lgrid, self.smooth(
-                self._weight * self._fsteep * type(self).Rext * self._ngrid5GHz**(1-type(self).asteep) * self._nfact
-            )
-        )
-        
-    def smooth ( self, x ) :
-        return gaussian_filter(
-            x, 0.3 / ((self.llgrid.max()-self.llgrid.min())/self.llgrid.size) * numpy.log(10.)
-        )
-            
+
+    @staticmethod
+    def _shape ( nu, alpha, nub, nuc ) :
+        """nu L_nu of a power law with index alpha, a break at nub that
+        steepens it by 1/2 and an exponential cut-off at nuc, unity at 5 GHz
+        without break and cut-off"""
+        return ( nu / 5.e+9 )**( 1. - alpha ) / numpy.sqrt( 1. + nu / nub ) * numpy.exp( -nu / nuc )
+
+    def doppler ( self, theta_view ) :
+        """Doppler factor of the core seen at ``theta_view`` [rad]"""
+        return 1. / ( type( self ).glorentz - self._glorentz2 * numpy.cos( theta_view ) )
+
+    def core ( self, nu, powerlaw = None ) :
+        """lambda L_lambda of the core towards theta_view, in units of its
+        intrinsic luminosity at 5 GHz, at frequencies ``nu`` [Hz].
+        ``powerlaw``, if given, is (nu / 5 GHz)^(1 - aflat) on the same
+        frequencies."""
+        if powerlaw is None :
+            powerlaw = ( nu / 5.e+9 )**( 1. - type( self ).aflat )
+        return ( self.boost / self._S5core * powerlaw /
+                 numpy.sqrt( 1. + nu / self._nub ) * numpy.exp( -nu / self._nuc ) )
+
+    def lobes ( self, nu ) :
+        """lambda L_lambda of the lobes, in units of the intrinsic core
+        luminosity at 5 GHz, at frequencies ``nu`` [Hz]"""
+        cls = type( self )
+        return cls.Rext * self._shape( nu, cls.asteep, cls.nub_lobe, cls.nuc_lobe ) / self._S5lobe
+
     def set_params ( self, RL = None, theta_view = None, LAD2500 = None ) :
         changed = False
+        cls = type( self )
         if RL is not None :
             self.RL = RL
             changed |= True
         if theta_view is not None :
             self.theta_view = theta_view
-            self.flat_fact = 1./(
-                type(self).glorentz-self._glorentz2*numpy.cos(self.theta_view)
-            )**(2+type(self).aflat)
-            self._L5GHz = 1./(self.flat_fact+type(self).Rext)/(1+numpy.sqrt(0.25))
+            d = self.doppler( theta_view )
+            self.boost = d**( 2. + cls.aflat )
+            self._nub, self._nuc = d * cls.nub_core, d * cls.nuc_core
+            self._L5 = self.core( 5.e+9 ) + cls.Rext
             changed |= True
         if LAD2500 is not None :
-            self.LAD2500 = LAD2500*self._view_fact30
+            self.LAD2500 = LAD2500 * self._view_fact30
             changed |= True
+        self.norm = self.RL * self.LAD2500 * ( 2500. * 5.e+9 / clight['A/s'] ) / self._L5
         return changed
-    
+
     def __call__ ( self, ll, **kwargs ) :
-        _ = self.set_params(**kwargs)
-        return self.RL * self.LAD2500 * self._L5GHz * (
-            self.flat_fact * self._fcall_flat(ll) +
-            self._fcall_steep(ll)
-        ) * (2500*(5.e+9/clight['A/s']))
+        _ = self.set_params( **kwargs )
+        nu = clight['A/s'] / numpy.asarray( ll, dtype = float )
+        return self.norm * ( self.core( nu ) + self.lobes( nu ) )
 
 #######################################################################################
 # AGN X-ray corona
@@ -463,7 +492,7 @@ class agn_xray () :
     
     def __init__ (
         self, lgrid,
-        Lbol = 1.e+11, theta_view = 0.0,
+        Lbol = 1.e+11, theta_view = 0.576,
         norm = 'bolometric', isotropic = True
     ) :
         
@@ -537,7 +566,7 @@ def agn_build_params ( **kwargs ) :
 
     return {
         'Lbol'       : kwargs.get('Lbol',       1.e+11),
-        'theta_view' : kwargs.get('theta_view', 0.0   ),
+        'theta_view' : kwargs.get('theta_view', 0.576 ),
         'delta'      : kwargs.get('delta',     -0.36  ),
         'TH'         : kwargs.get('TH',       900.    ),
         'Delta'      : kwargs.get('Delta',      0.7   ),
@@ -591,7 +620,7 @@ class Panchromatic () :
 
     def __init__ (
             self, lgrid,
-            Lbol = 1.e+11, theta_view = 0.0, delta = -0.36,
+            Lbol = 1.e+11, theta_view = 0.576, delta = -0.36,
             TH = 900.,
             Delta = 0.7, EBV = .02,
             RL = 1.e+4,
@@ -618,7 +647,7 @@ class Panchromatic () :
         self.disk = agn_disk( _LGRID, delta = delta )
         self.attn = agn_attenuation()
         self.dust = agn_dust( _LGRID, fhot = fhot, sigma=.2 )
-        self.jets = agn_jets( self.lgrid )
+        self.jets = agn_jets()
         self.xray = None
         self.components = {
             'disk_int' : numpy.zeros_like( self.lgrid ),
@@ -815,6 +844,11 @@ class Panchromatic () :
         self._Akey = self._Hpkey = None
         self._Sil = silicate_profile( self._llc )
         self._Mkey = None
+        # jets: the lobes do not depend on the parameters, the core on theta_view only
+        self._jnu = clight['A/s'] / self._llc
+        self._jpl = ( self._jnu / 5.e+9 )**( 1. - self.jets.aflat )
+        self._jlobe = self.jets.lobes( self._jnu )
+        self._Jkey = None
         
     def __call__ ( self, ll, **kwargs ) :
         self.set_parameters( **kwargs )
@@ -878,7 +912,10 @@ class Panchromatic () :
             dust = ( self._ftor * self._kw * self._aw * self._Msil + self._fpol ) * self._pw
         dust[ self._wh ] += self._cbb * self._ah * self._hot
         self.components['dust_obs'] = dust * self.disk.Lbol
-        self.components['jets_obs'] = self.jets( ll )
+        if self._Jkey != self.jets.theta_view :
+            self._Jkey = self.jets.theta_view
+            self._jcore = self.jets.core( self._jnu, self._jpl )
+        self.components['jets_obs'] = self.jets.norm * ( self._jcore + self._jlobe )
         if self.xray is not None :
             self.components['xray_obs'] = self.xray( ll )
             return (

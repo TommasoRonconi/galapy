@@ -182,6 +182,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parameter files fix `agn.TH` to 900 K, and its default prior in
   `gxy_params_defaults` is log10 `TH` in [2.9, 3.3] (about 800–2000 K)
   instead of [2, 4].
+- `Panchromatic` radio jets: an analytic spectrum, the sum of a core with
+  α = 0.1, Doppler-boosted by δ^(2+α) (bulk Lorentz factor Γ = 10), and of
+  isotropic lobes with α = 0.8 and `Rext` = 10 times the intrinsic core
+  luminosity at 5 GHz (L_ν ∝ ν^−α). Each has a break that steepens it by
+  1/2, (1 + ν/ν_b)^(−1/2), and an exponential cut-off: for the core
+  ν_b = 10 GHz and ν_c = 1.5×10^12 Hz in the jet frame, both multiplied by δ,
+  so that the whole core spectrum is Doppler-shifted; for the lobes
+  ν_b = 20 GHz and ν_c = 10^12 Hz. The window between 10^6 and 10^10 Å, its
+  smoothing and the 0.2 GHz self-absorption turnover are removed. The
+  constants are calibrated on the core/lobe ratios and the radio slopes of
+  3C quasars (Azadi et al. 2023), the radio slopes of Planck blazars (Planck
+  Collaboration XV 2011) and the synchrotron peaks of blazars. `RL` is
+  L_ν(5 GHz) towards `theta_view` over the intrinsic L_ν(2500 Å) of the disk
+  seen at 30°, exactly: θ changes the shape of the radio spectrum, not its
+  5 GHz luminosity. For the same `RL`, the 5 GHz luminosity is 2.0–2.3
+  times the previous one on a fine grid and, on the default galaxy grid,
+  3.1 times at 33° and 0.39 times at 5°, so `RL` values of earlier fits are
+  not comparable. `agn_jets` no longer takes a wavelength grid, and the jet
+  component of `Panchromatic` is cached for each evaluation grid; a call with
+  unchanged parameters is about 1.5× faster.
+- **Breaking:** the default `theta_view` of `Panchromatic` and of its
+  components is 0.576 rad (33°), the average viewing angle of type-1 AGN for
+  a torus opening angle of 40°, instead of 0, a view down the jet axis.
+  `GXY(do_AGN = True)` without AGN parameters changes accordingly (disk, dust
+  and jets); fits, which set `theta_view`, are not affected. The generated
+  parameter files document that their prior, uniform in θ, gives 11% of its
+  mass within 10° of the jet axis, where the jets can dominate the mid-IR,
+  and the definition of `RL`; `gxy_params_defaults` describes `agn.RL` with
+  the same definition.
+- The default prior of the Panchromatic `agn.RL`, in `gxy_params_defaults`
+  and in the generated parameter files, is log10 `RL` in [2, 6] instead of
+  [2, 4]: lobes like those of 3C quasars need `RL` ≈ 1.1×10^4 at 33° and
+  ≈ 5×10^4 at 10°.
 - The generated parameter files fix the opening angle of the Panchromatic
   torus, `agn.Delta`, to 0.7 rad (40°): with both `agn.Delta` and
   `agn.theta_view` free, a fit does not tell type-1 from type-2 AGN
@@ -194,9 +227,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are built on an internal wavelength grid (10^−3–10^12 Å, 2001 points), and
   the factors that do not depend on the parameters are cached for each
   evaluation grid. A call with unchanged parameters is about 3× faster. The
-  disk normalisation no longer depends on the caller's grid; the radio
-  emission, normalised to the disk at 2500 Å, changes accordingly (by up to
-  2%, depending on the grid).
+  disk normalisation no longer depends on the caller's grid.
 - `galapy.analysis.plot`: text and mathematics are typeset in a Times serif
   font (`font.family = 'serif'`, first available among Times New Roman,
   Times, Nimbus Roman, Liberation Serif and STIX, falling back to DejaVu
@@ -205,9 +236,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `dependencies` of `pyproject.toml`, plus `pytest` for the test suite.
 
 ### Fixed
-- `Panchromatic`: the smoothing kernel of the jets and X-ray components is a
+- `Panchromatic`: the smoothing kernel of the X-ray component is a
   method rather than a lambda stored as an instance attribute; lambdas cannot
   be pickled, which a model shipped to spawned worker processes requires.
+- `Panchromatic` radio jets: the 5 GHz luminosity was 0.44–0.50 of the one
+  requested by `RL` on a fine grid (the normalisation divided by 1.5 instead
+  of multiplying, and the smoothing removed the rest), and it depended on the
+  wavelength grid and on the SSP library: on the default galaxy grid it was
+  2.6 times the requested one at 5° and 0.33 times at 33°. The emission at
+  wavelengths longer than 10^9 Å was set by the edge of the window and by the
+  grid, and the core breaks did not follow the Doppler shift. The jets are
+  now exact and independent of the grid (see *Changed*).
 - `Panchromatic` dust emission: above 4×10^5 Å [40 μm] λL_λ decreases as
   λ^−4.5, the Rayleigh–Jeans tail of a modified black body with emissivity
   index β = 1.5 (Mullaney et al. 2011). The code used the exponent of F_ν
@@ -329,7 +368,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   3×10^4 Å and that its bands are tapered around 4.5×10^5 Å; and that
   `GXY.dump` and `GXY.load` keep
   the AGN options and the Fritz2006 template, and that nested `template`
-  parameters select the Fritz2006 template.
+  parameters select the Fritz2006 template. For the jets, `Test_Agn.py`
+  checks that `RL` is exact at several viewing angles, that the jets do not
+  depend on the caller's grid, that the core spectrum is Doppler-shifted as a
+  whole, that the core dominance decreases with the viewing angle and that
+  the default AGN has a negligible jet contribution at 2.4×10^5 Å; the cache
+  test also compares the jets and keeps each grid for several steps, the
+  test against steps extends to 10^11 Å, and the reference emission is
+  checked at the default viewing angle up to 10^11 Å and down the jet axis.
 
 ## [0.6.3] - 2026-12-07
 

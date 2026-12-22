@@ -36,7 +36,7 @@ import pytest
 import galapy
 from galapy import ActiveGalacticNucleus as gpagn
 from galapy.AGN_core.Fritz2006 import Fritz2006, find_template_par, agn_build_params
-from galapy.AGN_core.Panchromatic import Panchromatic
+from galapy.AGN_core.Panchromatic import Panchromatic, agn_jets, get_view_fact
 from galapy.internal.constants import Ang_to_keV, Lsun
 from galapy.internal.utils import trap_int
 
@@ -268,21 +268,102 @@ def test_agn_panchromatic_set_parameters ( agn_pan ) :
 
 def test_agn_panchromatic_emission ( agn_pan ) :
 
-    """Panchromatic emission matches reference values over the full wavelength range."""
+    """Panchromatic emission at the default viewing angle matches reference
+    values from the X-rays to the radio."""
 
-    ll = np.logspace( 0, 8, 20 )
+    ll = np.logspace( 0, 11, 23 )
     em = agn_pan.emission( ll )
+    assert agn_pan.params['theta_view'] == pytest.approx( 0.576 )
     assert em.shape == ll.shape
     assert not np.any( np.isnan( em ) )
     assert np.all( em >= 0. )
-    expected = np.array( [ 1.52054795e+09, 5.29592971e+08, 1.69660787e+08,
-                            5.69681823e+07, 2.01089545e+07, 1.35886582e+07,
-                            1.68292720e+07, 1.97839481e+07, 7.11542884e+06,
-                            1.09873499e+06, 2.70578358e+05, 1.88066676e+05,
-                            5.19515740e+04, 2.39445779e+04, 3.66827985e+03,
-                            2.54960475e+03, 7.89987417e+02, 1.89183636e+02,
-                            4.28970029e+01, 9.28372133e+00 ] )
+    expected = np.array( [ 1.52054795e+09, 4.28954507e+08, 1.10527312e+08,
+                           2.81631283e+07, 9.75744380e+06, 1.12487335e+07,
+                           1.29759676e+07, 2.67906525e+06, 3.13511539e+05,
+                           2.42198898e+05, 5.87753597e+04, 1.92505703e+04,
+                           8.00730286e+01, 5.56578397e+01, 3.61949973e+01,
+                           1.60280814e+01, 6.02756168e+00, 1.93650059e+00,
+                           5.42809804e-01, 1.41481575e-01, 3.59082152e-02,
+                           9.04175262e-03, 2.27206178e-03 ] )
     np.testing.assert_allclose( em, expected, rtol = 1e-5 )
+
+
+def test_agn_panchromatic_emission_face_on ( agn_pan ) :
+
+    """Panchromatic emission seen down the jet axis matches reference values."""
+
+    ll = np.logspace( 0, 8, 20 )
+    em = agn_pan.emission( ll, theta_view = 0. )
+    expected = np.array( [ 1.52054795e+09, 5.29592971e+08, 1.69660787e+08,
+                           5.69681823e+07, 2.01089545e+07, 1.35886582e+07,
+                           1.68292720e+07, 1.97839481e+07, 7.11542884e+06,
+                           1.09874005e+06, 3.02167682e+05, 5.62097334e+05,
+                           4.62320995e+05, 2.05006655e+05, 5.71174739e+04,
+                           1.52358810e+04, 3.69166172e+03, 8.02161602e+02,
+                           1.54637511e+02, 2.70997754e+01 ] )
+    np.testing.assert_allclose( em, expected, rtol = 1e-5 )
+
+
+@pytest.mark.parametrize( 'theta', [ 0.1, 0.6, 1.4 ] )
+def test_panchromatic_jets_radio_loudness ( theta ) :
+
+    """At 5 GHz the jets towards theta_view are RL times the intrinsic
+    L_nu(2500 Angstrom) of the disk seen at 30 degrees."""
+
+    c = 2.99792458e+18
+    core = Panchromatic( _LGRID, do_Xray = False, RL = 3.e+3, theta_view = theta )
+    l5 = np.array( [ c / 5.e+9 ] )
+    core( l5 )
+    nuL5 = core.components['jets_obs'][0]
+    Lnu2500 = core.disk.iso( 2500. ) * get_view_fact( np.radians( 30. ) ) * 2500. / c
+    assert nuL5 / ( 5.e+9 * Lnu2500 ) == pytest.approx( 3.e+3, rel = 1.e-10 )
+
+
+def test_panchromatic_jets_grid_independent () :
+
+    """The jets do not depend on the wavelength grid of the caller."""
+
+    fine = np.logspace( -3, 12, 20000 )
+    coarse = np.r_[ 1., np.logspace( 1.66, 10., 300 ) ]
+    for theta in ( 0.1, 0.576 ) :
+        f = Panchromatic( fine, do_Xray = False, theta_view = theta ); f( fine )
+        c = Panchromatic( coarse, do_Xray = False, theta_view = theta ); c( coarse )
+        y = np.interp( np.log( coarse ), np.log( fine ), f.components['jets_obs'] )
+        visible = c.components['jets_obs'] > 1.e-6 * c.components['jets_obs'].max()
+        np.testing.assert_allclose( c.components['jets_obs'][visible], y[visible], rtol = 1.e-3 )
+
+
+def test_panchromatic_jets_doppler_shift () :
+
+    """The core spectrum is shifted as a whole by the Doppler factor delta:
+    lambda L_lambda(nu; delta) = delta^3 lambda L_lambda(nu / delta; 1)."""
+
+    jets = agn_jets()
+    G = jets.glorentz
+    jets.set_params( theta_view = np.arccos( ( G - 1. ) / np.sqrt( G * G - 1. ) ) )
+    assert jets.doppler( jets.theta_view ) == pytest.approx( 1., rel = 1.e-12 )
+    nu = np.logspace( 7., 15., 50 )
+    for theta in ( 0., 0.1, 0.6, 1.4 ) :
+        d = jets.doppler( theta )
+        rest = jets.core( nu / d )
+        moving = agn_jets( theta_view = theta ).core( nu )
+        np.testing.assert_allclose( moving, d**3 * rest, rtol = 1.e-12 )
+
+
+def test_panchromatic_jets_core_dominance () :
+
+    """The core-to-lobe ratio at 5 GHz decreases with the viewing angle, and
+    the default AGN, seen at 33 degrees, has a negligible jet contribution at
+    2.4e5 Angstrom."""
+
+    jets = agn_jets()
+    ratio = [ ( jets.set_params( theta_view = t ), jets.core( 5.e+9 ) / jets.lobes( 5.e+9 ) )[1]
+              for t in np.linspace( 0., 0.5 * np.pi, 30 ) ]
+    assert np.all( np.diff( ratio ) < 0. )
+    core = Panchromatic( _LGRID, do_Xray = False )
+    core( np.array( [ 2.4e+5 ] ) )
+    comps = core.components
+    assert comps['jets_obs'][0] < 1.e-3 * ( comps['disk_obs'][0] + comps['dust_obs'][0] )
 
 
 def test_panchromatic_xray_bolometric_correction () :
@@ -450,14 +531,14 @@ def test_panchromatic_isotropic_warm_dust () :
 def test_panchromatic_cache ( opts ) :
 
     """Any sequence of parameter changes, through set_parameters or the call,
-    on alternating wavelength grids, gives the disk and dust emission of a
-    model built from scratch with the same parameters."""
+    on alternating wavelength grids, gives the disk, dust and jets emission of
+    a model built from scratch with the same parameters."""
 
     rng = np.random.default_rng( 1 )
     grids = ( _LGRID, np.logspace( -2, 11, 777 ) )
     bounds = { 'Lbol' : ( 9., 13. ), 'theta_view' : ( 0., 0.5 * np.pi ),
                'delta' : ( -1., 1. ), 'TH' : ( 800., 2000. ), 'Delta' : ( 0., 0.5 * np.pi ),
-               'EBV' : ( 0., 1. ), 'RL' : ( 1.e+2, 1.e+4 ) }
+               'EBV' : ( 0., 1. ), 'RL' : ( 1.e+2, 1.e+6 ) }
     core = Panchromatic( grids[0], do_Xray = False, **opts )
     params = dict( core.params )
     for step in range( 40 ) :
@@ -466,7 +547,7 @@ def test_panchromatic_cache ( opts ) :
         if 'Lbol' in new :
             new['Lbol'] = 10.**new['Lbol']
         params.update( new )
-        ll = grids[ step % 2 ]
+        ll = grids[ ( step // 4 ) % 2 ]
         if rng.integers( 2 ) :
             core.set_parameters( **new )
             core( ll )
@@ -474,7 +555,7 @@ def test_panchromatic_cache ( opts ) :
             core( ll, **new )
         ref = Panchromatic( ll, do_Xray = False, **opts, **params )
         ref( ll )
-        for key in ( 'disk_int', 'disk_obs', 'dust_obs' ) :
+        for key in ( 'disk_int', 'disk_obs', 'dust_obs', 'jets_obs' ) :
             np.testing.assert_allclose( core.components[key], ref.components[key],
                                         rtol = 1.e-10, atol = 0. )
 
@@ -508,10 +589,10 @@ def test_panchromatic_polar_dust_extinction () :
 ] )
 def test_panchromatic_no_steps ( kwargs ) :
 
-    """No steps in lambda L_lambda between 0.1 and 1e8 Angstrom, where it is
+    """No steps in lambda L_lambda between 0.1 and 1e11 Angstrom, where it is
     within 6 dex of its maximum."""
 
-    ll = np.logspace( -1, 8, 30000 )
+    ll = np.logspace( -1, 11, 40000 )
     y = np.log10( Panchromatic( ll, Lbol = _LBOL_LSOL, **kwargs )( ll ) * ll )
     visible = y[1:-1] > y.max() - 6.
     assert np.abs( np.diff( y, 2 ) )[visible].max() < 0.005
