@@ -233,10 +233,12 @@ class GXY ( Model ) :
         through arguments ``nff`` and ``syn``, respectively.
         Note that if ``do_Radio = False`` both ``nff`` and ``syn`` will be ignored.
     do_AGN : bool
-        (default = ``False``) build AGN component. The AGN spectrum is modelled through 
-        templates from Fritz et al. (2006) in the UV to IR bands and with an attenuated
-        power-law in the X-ray band (only if also argument ``do_Xray`` is set to ``True``.
-        Tunable parameters can be set by passing them to the argument ``agn``.
+        (default = ``False``) build AGN component. The default model, ``'Panchromatic'``,
+        is analytic: accretion disk, torus and polar dust, radio jets and, if also
+        ``do_Xray = True``, the X-ray corona. The ``'Fritz2006'`` model uses the
+        templates of Fritz et al. (2006) from the UV to the IR, with a cut-off power law in
+        the X-ray band if also ``do_Xray = True``. The model and its tunable parameters
+        are set by passing them to the argument ``agn``.
     do_IGM : bool
         (default = ``False``) build attenuation due to inter-galactic hydrogen with
         model from Inoue et al., (2014).

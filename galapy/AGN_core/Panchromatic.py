@@ -2,7 +2,6 @@
 # External imports
 
 import numpy
-from scipy.ndimage import gaussian_filter
 from scipy.special import expit, ndtr
 from scipy.constants import h,c,k
 # [hc/k] = Ang * K
@@ -486,76 +485,71 @@ class agn_jets () :
 # AGN X-ray corona
 
 class agn_xray () :
+    """X-ray corona of the accretion disk.
+
+    A power law with photon index ``gamma`` and an exponential cut-off at
+    ``Ecut`` [keV], which declines smoothly towards wavelengths longer than
+    ``lcut`` [Angstrom]:
+
+        lambda L_lambda = Lbol / K_X(Lbol) * N * E^(2 - gamma) * exp(-E / Ecut)
+                          * Phi[ log10(lcut / lambda) / swidth ]
+
+    with Phi the standard normal cumulative distribution and ``swidth`` the
+    width of the decline [dex]. N normalises the luminosity between 1.24 and
+    6.2 Angstrom [2-10 keV] to Lbol / K_X(Lbol), computed once on a grid of
+    its own: the corona is analytic and does not depend on the grid it is
+    evaluated on.
+
+    Parameters
+    ----------
+    Lbol : float
+        Bolometric luminosity of the accretion disk [Lsun].
+    norm : str
+        Normalisation: only ``'bolometric'``, the 2-10 keV bolometric
+        correction K_X(Lbol) of Duras et al. (2020).
+    """
     
     Ecut = 3.e+2
     gamma = 1.8
+    lcut = 1.25e+2
+    swidth = 0.3
     
-    def __init__ (
-        self, lgrid,
-        Lbol = 1.e+11, theta_view = 0.576,
-        norm = 'bolometric', isotropic = True
-    ) :
+    def __init__ ( self, Lbol = 1.e+11, norm = 'bolometric' ) :
         
-        self.lgrid = lgrid
-        self.llgrid = numpy.log(self.lgrid)
-        self.El = Ang_to_keV(self.lgrid)
+        if norm != 'bolometric' :
+            raise ValueError( "norm must be 'bolometric'." )
         self.norm = norm
-        self.iso = isotropic
+        # luminosity of the un-normalised shape between 1.24 and 6.2 Angstrom
+        # [10-2 keV]; Ang_to_keV( 1. ) is hc [keV Angstrom]
+        hc = Ang_to_keV( 1. )
+        lgn = numpy.linspace( numpy.log( hc / 10. ), numpy.log( hc / 2. ), 256 )
+        self.N = 1. / trap_int( lgn, self.shape( numpy.exp( lgn ), normalised = False ) )
+        _ = self.set_params( Lbol = Lbol )
 
-        if self.El.max() < 2. :
-            raise RuntimeError( "Cannot build the X-ray spectrum for "
-                                "a wavelength grid starting at lambda > "
-                                "6 Angstrom ~ 2 keV! "
-                                "Set a smaller `lmin` value." )
+    def shape ( self, ll, normalised = True ) :
+        """lambda L_lambda per unit 2-10 keV luminosity at the wavelengths ll [Angstrom]"""
+        ll = numpy.asarray( ll, dtype = float )
+        El = Ang_to_keV( ll )
+        ret = ( El**( 2. - type(self).gamma ) * safe_exp( -El / type(self).Ecut ) *
+                ndtr( numpy.log10( type(self).lcut / ll ) / type(self).swidth ) )
+        return self.N * ret if normalised else ret
         
-        # compute lambda * L(lambda)
-        lL = self.El**(-type(self).gamma+2) * safe_exp(-self.El / type(self).Ecut )
-        
-        # find interval for hard-X normalization
-        wE = ( 2. <= self.El ) & ( self.El <= 10. )
-
-        # compute emission law normalization
-        lLnorm = 1. / trap_int( self.llgrid[wE], lL[wE] )
-        
-        # Compute the normalized power-law:
-        # - high energy cut-off at 300 keV
-        # - spectral index fixed to 1.8
-        # - low energy cut-off at 50 Angstrom (~0.25 keV)
-        ret = numpy.zeros_like( self.lgrid )
-        wL = ( self.lgrid <= 5.e+1 ) 
-        ret[wL] = lL[wL] * lLnorm
-
-        # store normalized interpolator object for X-ray emission
-        self._fcall = lin_interp( self.lgrid, self.smooth( ret ) )
-        
-        _ = self.set_params( Lbol = Lbol, theta_view = theta_view )
-
-        
-    def smooth ( self, x ) :
-        return gaussian_filter(
-            x, 0.3 / ((self.llgrid.max()-self.llgrid.min())/self.llgrid.size) * numpy.log(10.)
-        )
-        
-    def get_normalization ( self, norm = None ) :
-        
-        if self.norm == 'bolometric' :
-            # Hard X-ray (2-10 keV) bolometric correction K_X = Lbol / L_X as
-            # a function of Lbol in solar units: Duras et al. (2020), Eq. 2,
-            # general sample (Table 1).
-            return 10.96 * ( 1. + ( numpy.log10( self.Lbol ) / 11.93 )**17.79 )
+    def get_normalization ( self ) :
+        """Hard X-ray (2-10 keV) bolometric correction K_X = Lbol / L_X as a
+        function of Lbol in solar units: Duras et al. (2020), Eq. 2, general
+        sample (Table 1)"""
+        return 10.96 * ( 1. + ( numpy.log10( self.Lbol ) / 11.93 )**17.79 )
            
-    def set_params ( self, Lbol = None, theta_view = None ) :
-        changed = False
+    def set_params ( self, Lbol = None ) :
         if Lbol is not None :
             self.Lbol = Lbol
             self.Lnorm = self.Lbol / self.get_normalization()
-            changed |= True
-        if theta_view is not None :
-            pass
-        return changed
+            return True
+        return False
     
     def __call__ ( self, ll, **kwargs ) :
-        return self.Lnorm * self._fcall( ll )
+        _ = self.set_params( **kwargs )
+        return self.Lnorm * self.shape( ll )
 
 #######################################################################################
 # AGN components wrapping model
@@ -656,7 +650,7 @@ class Panchromatic () :
             'jets_obs' : numpy.zeros_like( self.lgrid ),
         }
         if do_Xray :
-            self.xray = agn_xray( self.lgrid )
+            self.xray = agn_xray()
             self.components['xray_obs'] = numpy.zeros_like( self.lgrid )
         self.fsc = fsc
         self.N0 = N0
@@ -849,6 +843,8 @@ class Panchromatic () :
         self._jpl = ( self._jnu / 5.e+9 )**( 1. - self.jets.aflat )
         self._jlobe = self.jets.lobes( self._jnu )
         self._Jkey = None
+        if self.xray is not None :
+            self._xr = self.xray.shape( self._llc )
         
     def __call__ ( self, ll, **kwargs ) :
         self.set_parameters( **kwargs )
@@ -917,7 +913,7 @@ class Panchromatic () :
             self._jcore = self.jets.core( self._jnu, self._jpl )
         self.components['jets_obs'] = self.jets.norm * ( self._jcore + self._jlobe )
         if self.xray is not None :
-            self.components['xray_obs'] = self.xray( ll )
+            self.components['xray_obs'] = self.xray.Lnorm * self._xr
             return (
                 self.components['disk_obs'] +
                 self.components['dust_obs'] +

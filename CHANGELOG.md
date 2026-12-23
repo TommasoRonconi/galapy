@@ -29,8 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `theta_view`), its attenuation by the torus (half-aperture `Delta`,
     extinction `EBV`), the dust emission of the torus and of the polar dust
     (hot-dust temperature `TH`), radio
-    jets (radio loudness `RL`) and, when `do_Xray = True`, the X-ray corona
-    normalised through a bolometric correction. All the components scale
+    jets (radio loudness `RL`) and, when `do_Xray = True`, the X-ray corona,
+    a cut-off power law normalised through a bolometric correction. All the
+    components scale
     with the bolometric luminosity `Lbol`, in solar luminosities (default
     `1e11`). Emission is returned in L☉/Å, like `Fritz2006`.
 - `galapy.ActiveGalacticNucleus.AGN`: now a thin dispatcher,
@@ -228,6 +229,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the factors that do not depend on the parameters are cached for each
   evaluation grid. A call with unchanged parameters is about 3× faster. The
   disk normalisation no longer depends on the caller's grid.
+- `Panchromatic` X-ray corona: an analytic spectrum,
+  λL_λ ∝ E^(2−Γ) exp(−E/E_cut) Φ[log10(λ_cut/λ)/0.3], with Γ = 1.8,
+  E_cut = 300 keV and Φ the standard normal cumulative distribution,
+  normalised once on its own grid so that L(2–10 keV) = L_bol/K_X(L_bol).
+  Towards long wavelengths it declines smoothly around λ_cut = 125 Å
+  [0.1 keV], where it is half the power law, instead of being cut at 50 Å
+  and smoothed on the grid of the model: the power law now extends to the
+  soft X-rays (0.95 of it at 0.3 keV), and the corona carries 0.44 `Lbol` at
+  10^44 erg s⁻¹ instead of 0.41. It adds to `Lbol`, which, as in Duras et
+  al. (2020), does not include it. `agn_xray` no longer takes a wavelength
+  grid nor the `theta_view` and `isotropic` arguments, which had no effect;
+  a `norm` other than `'bolometric'` raises `ValueError`. The corona of
+  `Panchromatic` is cached for each evaluation grid.
 - `galapy.analysis.plot`: text and mathematics are typeset in a Times serif
   font (`font.family = 'serif'`, first available among Times New Roman,
   Times, Nimbus Roman, Liberation Serif and STIX, falling back to DejaVu
@@ -236,9 +250,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `dependencies` of `pyproject.toml`, plus `pytest` for the test suite.
 
 ### Fixed
-- `Panchromatic`: the smoothing kernel of the X-ray component is a
-  method rather than a lambda stored as an instance attribute; lambdas cannot
-  be pickled, which a model shipped to spawned worker processes requires.
+- `Panchromatic` X-ray corona: the grids of the default SSP library
+  (parsec22.NT, and parsec22.NTL) have no point between 1.24 and 6.2 Å
+  [2–10 keV], so its normalisation divided by zero:
+  `GXY(do_AGN = True, do_Xray = True)` had 189 infinite values out of 1562,
+  between 1 and 1415 Å, and `photoSED` returned non-finite GALEX and SDSS
+  fluxes. On the other grids the 2–10 keV luminosity depended on the grid
+  (0.648 of the requested one with bc03.basel.chab, 0.955 with
+  parsec22.NT.refined), and so did the shape: the smoothing, whose width was
+  set by the mean spacing of the grid, extended the corona to about 1700 Å
+  and smeared the 300 keV cut-off (×13 at 2 MeV), while on fine grids the
+  corona was truncated to zero beyond 791 Å. The corona is now exact and
+  independent of the grid (see *Changed*).
 - `Panchromatic` radio jets: the 5 GHz luminosity was 0.44–0.50 of the one
   requested by `RL` on a fine grid (the normalisation divided by 1.5 instead
   of multiplying, and the smoothing removed the rest), and it depended on the
@@ -373,9 +396,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   depend on the caller's grid, that the core spectrum is Doppler-shifted as a
   whole, that the core dominance decreases with the viewing angle and that
   the default AGN has a negligible jet contribution at 2.4×10^5 Å; the cache
-  test also compares the jets and keeps each grid for several steps, the
+  test also compares the jets and the X-ray corona and keeps each grid for
+  several steps, the
   test against steps extends to 10^11 Å, and the reference emission is
   checked at the default viewing angle up to 10^11 Å and down the jet axis.
+  For the X-ray corona, `Test_Agn.py` checks that L(2–10 keV) is
+  `Lbol`/K_X, that the corona does not depend on the caller's grid, also
+  without points in the 2–10 keV band, that it is half the power law at
+  125 Å and has no steps, the `do_Xray` and `norm` options and the pickle
+  round trip, and that a galaxy with the AGN and the X-ray has a finite SED
+  and finite UV and optical fluxes with the default SSP library.
 
 ## [0.6.3] - 2026-12-07
 

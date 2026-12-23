@@ -277,9 +277,9 @@ def test_agn_panchromatic_emission ( agn_pan ) :
     assert em.shape == ll.shape
     assert not np.any( np.isnan( em ) )
     assert np.all( em >= 0. )
-    expected = np.array( [ 1.52054795e+09, 4.28954507e+08, 1.10527312e+08,
-                           2.81631283e+07, 9.75744380e+06, 1.12487335e+07,
-                           1.29759676e+07, 2.67906525e+06, 3.13511539e+05,
+    expected = np.array( [ 1.61999988e+09, 4.18597620e+08, 1.07782113e+08,
+                           3.26292449e+07, 1.26539896e+07, 1.13903942e+07,
+                           1.29765210e+07, 2.67906541e+06, 3.13511539e+05,
                            2.42198898e+05, 5.87753597e+04, 1.92505703e+04,
                            8.00730286e+01, 5.56578397e+01, 3.61949973e+01,
                            1.60280814e+01, 6.02756168e+00, 1.93650059e+00,
@@ -294,9 +294,9 @@ def test_agn_panchromatic_emission_face_on ( agn_pan ) :
 
     ll = np.logspace( 0, 8, 20 )
     em = agn_pan.emission( ll, theta_view = 0. )
-    expected = np.array( [ 1.52054795e+09, 5.29592971e+08, 1.69660787e+08,
-                           5.69681823e+07, 2.01089545e+07, 1.35886582e+07,
-                           1.68292720e+07, 1.97839481e+07, 7.11542884e+06,
+    expected = np.array( [ 1.61999988e+09, 5.19273320e+08, 1.64613960e+08,
+                           5.81798397e+07, 2.53978074e+07, 1.54785172e+07,
+                           1.69420316e+07, 1.97850723e+07, 7.11543056e+06,
                            1.09874005e+06, 3.02167682e+05, 5.62097334e+05,
                            4.62320995e+05, 2.05006655e+05, 5.71174739e+04,
                            1.52358810e+04, 3.69166172e+03, 8.02161602e+02,
@@ -375,6 +375,90 @@ def test_panchromatic_xray_bolometric_correction () :
         core.set_parameters( Lbol = 10.**logL )
         expected = 10.96 * ( 1. + ( logL / 11.93 )**17.79 )
         assert core.xray.get_normalization() == pytest.approx( expected, rel = 1e-10 )
+
+
+def test_panchromatic_xray_normalisation () :
+
+    """The corona luminosity between 1.24 and 6.2 Angstrom [2-10 keV] is
+    Lbol / K_X(Lbol)."""
+
+    band = np.logspace( np.log10( Ang_to_keV( 10. ) ), np.log10( Ang_to_keV( 2. ) ), 20001 )
+    ll = np.union1d( np.logspace( -3, 12, 3001 ), band )
+    w = np.isin( ll, band )
+    for logL in ( 9., 11., 13. ) :
+        core = Panchromatic( ll, Lbol = 10.**logL )
+        core( ll )
+        LX = trap_int( np.log( ll[w] ), core.components['xray_obs'][w] )
+        assert LX == pytest.approx( 10.**logL / core.xray.get_normalization(), rel = 1.e-4 )
+
+
+def test_panchromatic_xray_grid_independent () :
+
+    """The corona does not depend on the grid: on a grid without points
+    between 1.24 and 6.2 Angstrom, or starting beyond them, it is the corona
+    of a fine grid at the same wavelengths."""
+
+    for coarse in ( np.logspace( 0, 10, 11 ), np.logspace( 2, 10, 33 ) ) :
+        fine = np.union1d( np.logspace( -3, 12, 6001 ), coarse )
+        f = Panchromatic( fine ); f( fine )
+        c = Panchromatic( coarse ); c( coarse )
+        idx = np.searchsorted( fine, coarse )
+        assert np.all( np.isfinite( c.components['xray_obs'] ) )
+        np.testing.assert_allclose( c.components['xray_obs'], f.components['xray_obs'][idx],
+                                    rtol = 1.e-12 )
+
+
+def test_panchromatic_xray_rolloff () :
+
+    """Towards long wavelengths the corona declines around lcut = 125
+    Angstrom, where it is half the power law with the exponential cut-off; it
+    has no steps."""
+
+    ll = np.logspace( -3, 4, 40000 )
+    core = Panchromatic( ll )
+    core( ll )
+    x = core.xray
+    E = Ang_to_keV( ll )
+    pl = x.Lnorm * x.N * E**( 2. - x.gamma ) * np.exp( -E / x.Ecut )
+    ratio = core.components['xray_obs'] / pl
+    assert np.interp( np.log( 125. ), np.log( ll ), ratio ) == pytest.approx( 0.5, rel = 1.e-4 )
+    assert ratio[ ll < 12.5 ].min() > 0.999
+    y = np.log10( core.components['xray_obs'] )
+    assert np.abs( np.diff( y, 2 ) ).max() < 1.e-5
+
+
+def test_panchromatic_xray_options () :
+
+    """Without do_Xray there is no corona; an unknown normalisation is
+    rejected; a model with a corona survives a pickle round trip."""
+
+    import pickle
+    from galapy.AGN_core.Panchromatic import agn_xray
+    core = Panchromatic( _LGRID, do_Xray = False )
+    assert core.xray is None and 'xray_obs' not in core.components
+    with pytest.raises( ValueError ) :
+        agn_xray( norm = 'MIR' )
+    core = Panchromatic( _LGRID )
+    em = core( _LGRID, Lbol = 1.e+12 )
+    new = pickle.loads( pickle.dumps( core ) )
+    np.testing.assert_array_equal( new( _LGRID ), em )
+
+
+def test_gxy_agn_xray_finite () :
+
+    """A galaxy with the AGN and the X-ray has a finite SED and finite fluxes
+    in the UV and optical bands, on the full and on a reduced wavelength grid
+    of the default SSP library."""
+
+    from galapy.Galaxy import PhotoGXY
+    from galapy.PhotometricSystem import PMS
+    bands = ( 'GALEX.FUV', 'GALEX.NUV', 'SDSS.u', 'SDSS.g', 'SDSS.r', 'SDSS.i', 'SDSS.z' )
+    for lstep in ( None, 4 ) :
+        for z in ( 0., 2. ) :
+            gxy = PhotoGXY( pms = PMS( *bands ), redshift = z, lstep = lstep,
+                            do_AGN = True, do_Xray = True )
+            assert np.all( np.isfinite( gxy.get_SED() ) )
+            assert np.all( np.isfinite( gxy.photoSED() ) )
 
 
 def test_panchromatic_dust_rayleigh_jeans_slope () :
@@ -531,15 +615,15 @@ def test_panchromatic_isotropic_warm_dust () :
 def test_panchromatic_cache ( opts ) :
 
     """Any sequence of parameter changes, through set_parameters or the call,
-    on alternating wavelength grids, gives the disk, dust and jets emission of
-    a model built from scratch with the same parameters."""
+    on alternating wavelength grids, gives the emission of a model built from
+    scratch with the same parameters."""
 
     rng = np.random.default_rng( 1 )
     grids = ( _LGRID, np.logspace( -2, 11, 777 ) )
     bounds = { 'Lbol' : ( 9., 13. ), 'theta_view' : ( 0., 0.5 * np.pi ),
                'delta' : ( -1., 1. ), 'TH' : ( 800., 2000. ), 'Delta' : ( 0., 0.5 * np.pi ),
                'EBV' : ( 0., 1. ), 'RL' : ( 1.e+2, 1.e+6 ) }
-    core = Panchromatic( grids[0], do_Xray = False, **opts )
+    core = Panchromatic( grids[0], **opts )
     params = dict( core.params )
     for step in range( 40 ) :
         keys = rng.choice( list( bounds ), size = rng.integers( 1, 4 ), replace = False )
@@ -553,9 +637,9 @@ def test_panchromatic_cache ( opts ) :
             core( ll )
         else :
             core( ll, **new )
-        ref = Panchromatic( ll, do_Xray = False, **opts, **params )
+        ref = Panchromatic( ll, **opts, **params )
         ref( ll )
-        for key in ( 'disk_int', 'disk_obs', 'dust_obs', 'jets_obs' ) :
+        for key in ( 'disk_int', 'disk_obs', 'dust_obs', 'jets_obs', 'xray_obs' ) :
             np.testing.assert_allclose( core.components[key], ref.components[key],
                                         rtol = 1.e-10, atol = 0. )
 
